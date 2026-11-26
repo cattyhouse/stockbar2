@@ -1,0 +1,166 @@
+import AppKit
+import Stockbar2Core
+
+@MainActor
+final class StatusBarController: NSObject {
+    private let item: NSStatusItem
+    private let model: AppModel
+    private var searchObserver: NSObjectProtocol?
+
+    init(model: AppModel) {
+        self.model = model
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        super.init()
+        item.button?.target = self
+        item.button?.action = #selector(toggleMenu)
+        item.menu = NSMenu()
+        item.menu?.delegate = self
+        render()
+        model.setOnUpdate { [weak self] in
+            Task { @MainActor in self?.render() }
+        }
+    }
+
+    func teardown() {
+        if let obs = searchObserver { NotificationCenter.default.removeObserver(obs) }
+        NSStatusBar.system.removeStatusItem(item)
+    }
+
+    @objc private func toggleMenu() {
+        guard let button = item.button, let menu = item.menu else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    }
+
+    func render() {
+        let pairs = model.menuQuotes()
+        item.button?.attributedTitle = statusTitle(pairs: pairs, stale: model.stale)
+        rebuildMenu(pairs: pairs)
+    }
+
+    /// 状态栏文字：多只用 "|" 分隔，颜色与背景相反。
+    func statusTitle(pairs: [(Watch, Quote)], stale: Bool) -> NSAttributedString {
+        let parts = pairs.map { watch, quote -> NSAttributedString in
+            let text = quote.price > 0 ? quote.compactText() : "\(watch.code) --"
+            let color: NSColor = quote.changePercent > 0 ? .systemRed : quote.changePercent < 0 ? .systemGreen : .labelColor
+            return NSAttributedString(string: text, attributes: [.foregroundColor: color])
+        }
+        let result = NSMutableAttributedString()
+        for (index, part) in parts.enumerated() {
+            if index > 0 {
+                result.append(NSAttributedString(string: " | ", attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+            }
+            result.append(part)
+        }
+        let suffix = stale && !pairs.isEmpty ? " ⚠" : ""
+        if !suffix.isEmpty {
+            result.append(NSAttributedString(string: suffix, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        return result
+    }
+
+    private func rebuildMenu(pairs: [(Watch, Quote)]) {
+        let menu = NSMenu()
+        menu.delegate = self
+
+        if pairs.isEmpty {
+            let empty = NSMenuItem(title: "尚未添加股票 — 点此添加", action: #selector(addStock), keyEquivalent: "")
+            empty.target = self
+            menu.addItem(empty)
+        } else {
+            for (watch, quote) in pairs {
+                let title: String
+                if quote.price > 0 {
+                    title = "\(watch.displayName)  \(quote.formatPrice(quote.price))  \(percentText(quote.changePercent))"
+                } else {
+                    title = "\(watch.displayName)  --"
+                }
+                let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                row.isEnabled = false
+                menu.addItem(row)
+            }
+            menu.addItem(NSMenuItem.separator())
+            let refresh = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
+            refresh.target = self
+            menu.addItem(refresh)
+        }
+        let add = NSMenuItem(title: "添加股票…", action: #selector(addStock), keyEquivalent: "a")
+        add.target = self
+        menu.addItem(add)
+        menu.addItem(NSMenuItem.separator())
+        let quit = NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q")
+        quit.target = self
+        menu.addItem(quit)
+
+        item.menu = menu
+    }
+
+    private func percentText(_ value: Double) -> String {
+        String(format: "%+.1f%%", value)
+    }
+
+    @objc private func refreshNow() {
+        Task { await model.refresh() }
+    }
+
+    @objc private func quit() {
+        NSApplication.shared.terminate(nil)
+    }
+
+    @objc private func addStock() {
+        let alert = NSAlert()
+        alert.messageText = "添加 A 股"
+        alert.informativeText = "输入六位代码或股票名称"
+        let field = NSTextField(string: "")
+        field.placeholderString = "600519 / 贵州茅台"
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "添加")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let keyword = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        Task {
+            do {
+                let results = try await SearchService.search(keyword: keyword)
+                await MainActor.run {
+                    if results.isEmpty {
+                        let error = NSAlert()
+                        error.messageText = "未找到匹配的 A 股"
+                        error.runModal()
+                    } else if results.count == 1 {
+                        model.add(results[0])
+                    } else {
+                        self.showPicker(results)
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    let failure = NSAlert()
+                    failure.messageText = "搜索失败"
+                    failure.informativeText = error.localizedDescription
+                    failure.runModal()
+                }
+            }
+        }
+    }
+
+    private func showPicker(_ results: [SearchResult]) {
+        let alert = NSAlert()
+        alert.messageText = "选择股票"
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
+        for result in results {
+            popup.addItem(withTitle: "\(result.name) \(result.code)")
+        }
+        alert.accessoryView = popup
+        alert.addButton(withTitle: "添加")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let index = popup.indexOfSelectedItem
+        guard results.indices.contains(index) else { return }
+        model.add(results[index])
+    }
+}
+
+extension StatusBarController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) { render() }
+}
