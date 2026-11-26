@@ -29,9 +29,8 @@ final class StatusBarController: NSObject {
     }
 
     func render() {
-        let pairs = model.menuQuotes()
-        item.button?.attributedTitle = statusTitle(pairs: pairs, badge: model.badge)
-        rebuildMenu(pairs: pairs)
+        item.button?.attributedTitle = statusTitle(pairs: model.statusBarQuotes(), badge: model.badge)
+        rebuildMenu(pairs: model.menuQuotes())
     }
 
     /// 状态栏文字：多只用 "|" 分隔，颜色与背景相反。
@@ -74,6 +73,10 @@ final class StatusBarController: NSObject {
                 let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 // 子菜单：删除该股票
                 let rowMenu = NSMenu()
+                let toggle = NSMenuItem(title: watch.showInMenuBar ? "隐藏 \(watch.displayName)" : "显示 \(watch.displayName)", action: #selector(toggleVisibility(_:)), keyEquivalent: "")
+                toggle.target = self
+                toggle.representedObject = watch.normalizedCode
+                rowMenu.addItem(toggle)
                 let delete = NSMenuItem(title: "删除 \(watch.displayName)", action: #selector(removeStock(_:)), keyEquivalent: "")
                 delete.target = self
                 delete.representedObject = watch.normalizedCode
@@ -158,6 +161,13 @@ final class StatusBarController: NSObject {
     @objc private func selectInterval(_ sender: NSMenuItem) {
         guard let seconds = sender.representedObject as? Int else { return }
         model.setRefreshInterval(seconds)
+        render()
+    }
+
+    @objc private func toggleVisibility(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String,
+              let watch = model.watches.first(where: { $0.normalizedCode == code }) else { return }
+        model.setShowInMenuBar(code: code, show: !watch.showInMenuBar)
         render()
     }
 

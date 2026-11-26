@@ -279,6 +279,27 @@ expect(!autoModel.hasCalendarForCurrentYear(), "无日历文件时需自动拉�
 try! autoCS.save(["2026": ["2026-10-01"]])
 expect(autoModel.hasCalendarForCurrentYear(), "有当年日历时无需拉取")
 
+// 12d. 状态栏显示选择：默认显示、可隐藏、持久化、旧配置兼容
+let defaultWatch = Watch(code: "600519", name: "茅台")
+expect(defaultWatch.showInMenuBar, "新股票默认显示")
+let legacyJSON = "[{\"code\":\"sh600519\",\"name\":\"茅台\"}]".data(using: .utf8)!
+let legacy = try! JSONDecoder().decode([Watch].self, from: legacyJSON)
+expect(legacy.first?.showInMenuBar == true, "旧配置缺字段默认显示")
+let visibilityDir = tmpDir("visibility")
+let visStore = try! WatchStore(fileURL: visibilityDir.appendingPathComponent("stocks.json"))
+try! visStore.save([Watch(code:"sh600519", name:"茅台"), Watch(code:"sz000001", name:"平安", showInMenuBar:false)])
+let visLoaded = try! visStore.load()
+expect(visLoaded.count == 2 && visLoaded[1].showInMenuBar == false, "显示状态持久化")
+// statusBarQuotes 只返回勾选的股票（用 model 验证）
+let visModel = AppModel(watchStore: visStore, quoteStore: qs, settingsStore: ss, calendarStore: calStore,
+                        session: mockSession, now: { closed })
+visModel.start(onQuotesChanged: {}, onSettingsChanged: {})
+expect(visModel.statusBarQuotes().count == 1, "状态栏只显示勾选的股票")
+visModel.setShowInMenuBar(code: "sz000001", show: true)
+expect(visModel.statusBarQuotes().count == 2, "切换显示后状态栏包含全部")
+visModel.setShowInMenuBar(code: "sh600519", show: false)
+expect(visModel.statusBarQuotes().first?.0.normalizedCode == "sz000001", "单独隐藏生效")
+
 // 13. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")
 expect(QuoteLimits.requestTimeout == 10, "请求超时 10s")

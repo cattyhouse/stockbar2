@@ -83,10 +83,30 @@ public struct Quote: Codable, Equatable {
 public struct Watch: Codable, Equatable {
     public var code: String
     public var name: String
+    /// 是否在菜单栏显示（默认 true）
+    public var showInMenuBar: Bool
 
-    public init(code: String, name: String = "") {
+    public init(code: String, name: String = "", showInMenuBar: Bool = true) {
         self.code = code
         self.name = name
+        self.showInMenuBar = showInMenuBar
+    }
+
+    enum CodingKeys: String, CodingKey { case code, name, showInMenuBar }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = try c.decode(String.self, forKey: .code)
+        name = try c.decode(String.self, forKey: .name)
+        // 旧配置缺字段时默认显示，保证升级后行为不变
+        showInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showInMenuBar) ?? true
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(code, forKey: .code)
+        try c.encode(name, forKey: .name)
+        try c.encode(showInMenuBar, forKey: .showInMenuBar)
     }
 
     public var normalizedCode: String { code.normalizedCode }

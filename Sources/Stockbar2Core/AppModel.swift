@@ -193,5 +193,18 @@ public final class AppModel {
         return watches.map { watch in (watch, quotes[watch.normalizedCode] ?? unknown) }
     }
 
+    /// 状态栏只显示勾选的股票
+    public func statusBarQuotes() -> [(Watch, Quote)] {
+        menuQuotes().filter { $0.0.showInMenuBar }
+    }
+
+    /// 切换某只股票是否在菜单栏显示，并持久化
+    public func setShowInMenuBar(code: String, show: Bool) {
+        guard let idx = watches.firstIndex(where: { $0.normalizedCode == code }) else { return }
+        watches[idx].showInMenuBar = show
+        do { try watchStore.save(watches) } catch { lastError = error.localizedDescription }
+        notifyQuotes()
+    }
+
     private func notifyQuotes() { onQuotesChanged?() }
 }
