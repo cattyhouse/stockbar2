@@ -79,6 +79,11 @@ expect(isTradingTime(date(2026,11,26,15,0)), "收盘 15:00 边界")
 expect(!isTradingTime(date(2026,11,26,15,1)), "收盘后 15:01")
 expect(!isTradingTime(date(2026,11,26,12,0)), "午休")
 expect(!isTradingTime(date(2026,11,28,10,0)), "周六")
+// 法定节假日休市（内置 2026 表）
+expect(!isTradingTime(date(2026,10,1,10,0)), "国庆 10-01 休市")
+expect(!isTradingTime(date(2026,2,17,10,0)), "春节 02-17 休市")
+expect(!isTradingTime(date(2026,1,2,10,0)), "元旦 01-02 休市")
+expect(isTradingTime(date(2026,12,31,10,0)), "12-31 正常交易日")
 
 // 8. 设置持久化 + 权限
 let setDir = tmpDir("settings")

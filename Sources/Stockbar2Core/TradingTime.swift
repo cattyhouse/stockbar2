@@ -10,6 +10,8 @@ public func isTradingTime(_ date: Date = Date()) -> Bool {
     calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
     let weekday = calendar.component(.weekday, from: date)
     guard weekday >= 2 && weekday <= 6 else { return false }
+    // 法定节假日休市（内置年度表）
+    guard !TradingCalendar.isClosed(date) else { return false }
     let minutes = calendar.component(.hour, from: date) * 60
         + calendar.component(.minute, from: date)
     // 开盘集合竞价 09:15–09:25（555–565）

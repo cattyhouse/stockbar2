@@ -75,6 +75,50 @@ make distclean    # clean + 删除 ~/.config/stockbar2（自选、设置、缓�
 
 均为免费公开接口、无 API Key、无 SLA；仅供个人参考，不构成投资建议。
 
+## 更新交易日历（每年一次）
+
+程序内置了一份 A 股休市日表（`Sources/Stockbar2Core/TradingCalendar.swift` 的 `closedDays2026`），用于避开法定节假日。每年更新一次即可，运行时不请求任何日历服务。
+
+**数据源**：
+- 主源：`https://api.ashareapi.com/v1/trade-calendar?year=2027&trading_only=true`（返回全年交易日列表，免费无 Key）
+- 交叉核对：`https://fund.2morning.com/api/v1/calendar/is-trading?date=2027-10-01`（逐日判断，免费额度 10 次/分）
+
+**更新步骤**（以 2027 年为例，通常 10–11 月官方公布次年安排后才有数据）：
+
+1. 拉取次年交易日列表：
+   ```bash
+   curl -sS 'https://api.ashareapi.com/v1/trade-calendar?year=2027&trading_only=true' \
+     | python3 -c 'import sys,json,re; print(re.findall(r"\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*是\s*\|", json.load(sys.stdin)["data"]))'
+   ```
+2. 用「次年所有周一至周五 − 上一步的交易日」得到工作日休市日列表（约 19 天）。
+3. 抽查几个休市日，用交叉核对接口确认（`is_trading: false, reason: holiday`）。
+4. 编辑 `Sources/Stockbar2Core/TradingCalendar.swift`：把 `closedDays2026` 改名为 `closedDays2027`，替换数组内容，并同步修改 `isClosed()` 里的年份前缀判断（`"2027-"`）。
+5. 在 `Tests/Stockbar2SelfTest/main.swift` 的交易时段断言中补上几个 2027 年节假日。
+6. `make test` 全过 → `make install` 重新安装。
+
+未内置表的年份，程序退化为「只按周一至周五 + 时段判断」，不会误判为休市。
+
+## 如何观察它是否真的在发请求
+
+最简单的方法是看行情缓存文件的修改时间——App 每次**成功**请求后都会重写该文件：
+
+```bash
+stat -f '%Sm' ~/.config/stockbar2/quotes.json
+```
+
+交易时段每轮刷新后时间戳会变化；非交易时段（⏸）或刷新失败时保持不变。想连续观察可以：
+
+```bash
+while true; do date '+%H:%M:%S'; stat -f '  缓存更新: %Sm' ~/.config/stockbar2/quotes.json; sleep 5; done
+```
+
+更底层的方法（请求瞬间连接很短命，容易漏抓）：
+
+```bash
+lsof -nP -p $(pgrep -x Stockbar2 | head -1) -iTCP | grep -E 'gtimg|sinajs'
+nettop -p $(pgrep -x Stockbar2 | head -1) -l 1
+```
+
 ## 配置与持久化
 
 配置目录：`~/.config/stockbar2/`，目录权限 `0700`，文件权限 `0600`：
@@ -89,4 +133,4 @@ make distclean    # clean + 删除 ~/.config/stockbar2（自选、设置、缓�
 
 ## 自检覆盖
 
-`make test` 运行 53 项断言，包括：状态栏格式与两位小数、沪深北代码规范化、三种市场的数据源映射、行情解析的边界情况（时间戳缺失、NaN、字段不足、非法状态码）、搜索过滤与错误分类、交易时段边界、持久化与权限、数量上限、手动刷新与取消传播、以及**交易时段翻转时 ⏸ 的自动显示/消失与请求的真实暂停/恢复**。
+`make test` 运行 64 项断言，包括：状态栏格式与两位小数、沪深北代码规范化、三种市场的数据源映射、行情解析的边界情况（时间戳缺失、NaN、字段不足、非法状态码）、搜索过滤与错误分类、交易时段边界、持久化与权限、数量上限、手动刷新与取消传播、以及**交易时段翻转时 ⏸ 的自动显示/消失与请求的真实暂停/恢复**。
