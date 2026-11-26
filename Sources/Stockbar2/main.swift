@@ -6,6 +6,7 @@ app.setActivationPolicy(.accessory)
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var timer: Timer?
+    var stateTimer: Timer?
     var model: AppModel!
     var controller: StatusBarController!
 
@@ -26,6 +27,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         rebuildTimerIfNeeded()
+        // 独立的短周期时段检查：只负责交易状态翻转时刷新 badge，
+        // 不依赖行情刷新间隔，确保到点自动显示/隐藏 ⏸。
+        stateTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak model] _ in
+            guard let model else { return }
+            Task { @MainActor in model.checkTradingState() }
+        }
     }
 
     @MainActor private func rebuildTimerIfNeeded() {
@@ -41,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
+        stateTimer?.invalidate()
         controller?.teardown()
     }
 }

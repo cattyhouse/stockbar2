@@ -164,6 +164,61 @@ let mClosedModel = AppModel(watchStore: ws, quoteStore: qs, settingsStore: ss, s
 mClosedModel.start(onQuotesChanged: {}, onSettingsChanged: {})
 expect(mClosedModel.badge == .paused, "非交易时段 badge=paused")
 
+// 12b. 端到端：交易时段翻转 → 自动显示/隐藏 ⏸ 且真的暂停/恢复请求
+final class StateCaptureProtocol: URLProtocol {
+    static var count = 0
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        StateCaptureProtocol.count += 1
+        var f = [String](repeating: "", count: 40)
+        f[1]="测试"; f[2]="600519"; f[3]="100.0"; f[30]="20261126100342"; f[32]="1.5"
+        let body = "v_sh600519=\"\(f.joined(separator: "~"))\";".data(using: .utf8)!
+        let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+let scConfig = URLSessionConfiguration.ephemeral
+scConfig.protocolClasses = [StateCaptureProtocol.self]
+let scSession = URLSession(configuration: scConfig)
+let scDir = tmpDir("state")
+let scWS = try! WatchStore(fileURL: scDir.appendingPathComponent("s.json"))
+let scQS = try! QuoteStore(fileURL: scDir.appendingPathComponent("q.json"))
+let scSS = try! SettingsStore(fileURL: scDir.appendingPathComponent("set.json"))
+try! scWS.save([Watch(code:"sh600519", name:"测试")])
+var trading = true                       // 可注入的时段开关
+var renderCalls = 0
+let scModel = AppModel(watchStore: scWS, quoteStore: scQS, settingsStore: scSS,
+                       session: scSession, isTrading: { trading })
+scModel.start(onQuotesChanged: { renderCalls += 1 }, onSettingsChanged: {})
+// start() 内部会异步 refresh（@MainActor）；必须用异步等待，不能用 Thread.sleep 阻塞主线程。
+for _ in 0..<50 where StateCaptureProtocol.count == 0 { try? await Task.sleep(nanoseconds: 20_000_000) }
+expect(scModel.badge == .none, "交易时段：无暂停图标")
+expect(StateCaptureProtocol.count >= 1, "交易时段：发出了请求")
+
+// 到点：切到非交易时段，模拟状态检查 tick
+trading = false
+StateCaptureProtocol.count = 0
+let before = renderCalls
+scModel.checkTradingState()
+expect(scModel.badge == .paused, "到点：自动显示暂停图标 ⏸")
+expect(renderCalls > before, "到点：自动触发 UI 重绘")
+await scModel.refresh(force: false)
+expect(StateCaptureProtocol.count == 0, "非交易时段：真的停止发请求")
+
+// 回到交易时段
+trading = true
+StateCaptureProtocol.count = 0
+let before2 = renderCalls
+scModel.checkTradingState()
+expect(scModel.badge != .paused, "恢复交易：暂停图标自动消失")
+expect(renderCalls > before2, "恢复交易：自动触发 UI 重绘")
+await scModel.refresh(force: false)
+expect(StateCaptureProtocol.count == 1, "恢复交易：请求恢复")
+
 // 13. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")
 expect(QuoteLimits.requestTimeout == 10, "请求超时 10s")

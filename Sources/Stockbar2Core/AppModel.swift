@@ -15,9 +15,12 @@ public final class AppModel {
     public private(set) var source: QuoteSource = .tencent
     public private(set) var refreshInterval: Int = SettingsStore.defaultInterval
 
+    /// 可注入的交易时段判断；生产用真实 isTradingTime(now())，测试可替换。
+    public let isTrading: () -> Bool
+
     /// 状态栏符号：非交易时段显示 ⏸（自动刷新暂停），交易时段请求失败显示 ⚠。
     public var badge: StatusBadge {
-        if !isTradingTime(now()) { return .paused }
+        if !isTrading() { return .paused }
         return stale ? .stale : .none
     }
 
@@ -25,19 +28,23 @@ public final class AppModel {
     private var onQuotesChanged: (() -> Void)?
     private var onSettingsChanged: (() -> Void)?
     private var refreshTask: Task<Void, Never>?
+    /// 交易状态翻转检测：每 tick 调用；状态变化时回调 UI。
+    private var lastTradingState: Bool?
 
     public init(
         watchStore: WatchStore,
         quoteStore: QuoteStore,
         settingsStore: SettingsStore,
         session: URLSession = .shared,
-        now: @escaping () -> Date = { Date() }
+        now: @escaping () -> Date = { Date() },
+        isTrading: ((() -> Bool))? = nil
     ) {
         self.watchStore = watchStore
         self.quoteStore = quoteStore
         self.settingsStore = settingsStore
         self.session = session
         self.now = now
+        self.isTrading = isTrading ?? { isTradingTime(now()) }
     }
 
     /// 便利构造器：默认使用 ~/.config/stockbar2。配置目录不可用时 fatalError（启动前置条件）。
@@ -73,7 +80,18 @@ public final class AppModel {
             lastError = error.localizedDescription
         }
         stale = !quotes.isEmpty
+        lastTradingState = isTrading()
         Task { await refresh() }
+    }
+
+    /// 由独立的短周期定时器调用：只在交易状态翻转时通知 UI 重新渲染 badge。
+    /// 这样即使行情刷新间隔很长，⏸ 也能在边界后及时处理。
+    public func checkTradingState() {
+        let current = isTrading()
+        if lastTradingState != current {
+            lastTradingState = current
+            notifyQuotes()
+        }
     }
 
     public func add(_ result: SearchResult) {
@@ -115,7 +133,7 @@ public final class AppModel {
 
     /// force=false：交易时段内自动轮询；force=true：用户主动操作，不受时段限制。
     public func refresh(force: Bool = false) async {
-        guard force || isTradingTime(now()) else {
+        guard force || isTrading() else {
             notifyQuotes()
             return
         }
