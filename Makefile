@@ -6,7 +6,10 @@ VERSION       := 0.1.0
 # 用 show-bin-path 动态获取，避免硬编码导致 clean/install 路径错位。
 BUILD_ROOT    := $(CURDIR)/.build
 BUILD_DIR     := $(shell swift build -c release --show-bin-path 2>/dev/null)
-APP_BUNDLE    := $(BUILD_DIR)/$(APP_NAME).app
+# 打包目录放在 SwiftPM 产物目录之外：否则反复重建/重签 .app 会改变产物目录内容，
+# 偶发触发 SwiftPM 全量重编。
+STAGE_DIR     := $(BUILD_ROOT)/stage
+APP_BUNDLE    := $(STAGE_DIR)/$(APP_NAME).app
 INSTALL_PATH  := /Applications/$(APP_NAME).app
 LAUNCH_AGENT  := $(HOME)/Library/LaunchAgents/$(BUNDLE_ID).plist
 EXE           := $(BUILD_DIR)/$(APP_NAME)
@@ -22,7 +25,7 @@ test:
 	swift run -c release Stockbar2SelfTest
 
 # 构造标准 .app bundle：二进制 + Info.plist + ad-hoc 签名
-$(APP_BUNDLE): build
+$(APP_BUNDLE): $(EXE)
 	@rm -rf "$(APP_BUNDLE)"
 	@mkdir -p "$(APP_BUNDLE)/Contents/MacOS"
 	@cp "$(EXE)" "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
