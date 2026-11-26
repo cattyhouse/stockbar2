@@ -18,6 +18,9 @@ func tmpDir(_ tag: String) -> URL {
     return d
 }
 
+// 全局：注入一份日历表，避免静态状态影响交易时段相关断言
+TradingCalendar.install(["2026": ["2026-01-01", "2026-01-02", "2026-02-17", "2026-10-01"]])
+
 // 1. 状态栏格式
 let up = Quote(code: "sh600519", name: "贵州茅台", price: 144, changePercent: 2.1, decimals: 2)
 expect(up.compactText() == "144.00 +2.10%", "上涨状态栏格式")
@@ -79,7 +82,7 @@ expect(isTradingTime(date(2026,11,26,15,0)), "收盘 15:00 边界")
 expect(!isTradingTime(date(2026,11,26,15,1)), "收盘后 15:01")
 expect(!isTradingTime(date(2026,11,26,12,0)), "午休")
 expect(!isTradingTime(date(2026,11,28,10,0)), "周六")
-// 法定节假日休市（内置 2026 表）
+// 法定节假日休市
 expect(!isTradingTime(date(2026,10,1,10,0)), "国庆 10-01 休市")
 expect(!isTradingTime(date(2026,2,17,10,0)), "春节 02-17 休市")
 expect(!isTradingTime(date(2026,1,2,10,0)), "元旦 01-02 休市")
@@ -256,11 +259,25 @@ let csDir = tmpDir("calstore")
 let cs = try! CalendarStore(fileURL: csDir.appendingPathComponent("calendar.json"))
 try! cs.save(["2026": ["2026-01-01", "2026-10-01"]])
 expect(cs.load()["2026"]?.contains("2026-10-01") == true, "交易日历持久化")
-// 运行时表优先于内置表：注入一张把 10-01 标为交易日的表，则 10-01 应算交易
-TradingCalendar.install(["2026": []])
-expect(isTradingTime(date(2026,10,1,10,0)), "运行时表覆盖内置表（10-01 变交易）")
-TradingCalendar.install([:])  // 恢复内置表
-expect(!isTradingTime(date(2026,10,1,10,0)), "恢复内置表后 10-01 休市")
+// 无运行时表时不臆断节假日（按工作日），10-01 会被当交易日
+TradingCalendar.install([:])
+expect(isTradingTime(date(2026,10,1,10,0)), "无表时按工作日判断（不臆断节假日）")
+TradingCalendar.install(["2026": ["2026-10-01"]])
+expect(!isTradingTime(date(2026,10,1,10,0)), "有表时 10-01 休市")
+
+// 12c. 首次启动兜底：hasCalendarForCurrentYear 判断
+let autoDir = tmpDir("auto")
+let autoCS = try! CalendarStore(fileURL: autoDir.appendingPathComponent("calendar.json"))
+let autoWS = try! WatchStore(fileURL: autoDir.appendingPathComponent("s.json"))
+let autoQS = try! QuoteStore(fileURL: autoDir.appendingPathComponent("q.json"))
+let autoSS = try! SettingsStore(fileURL: autoDir.appendingPathComponent("set.json"))
+let autoNow = date(2026,11,26,10,0)
+let autoModel = AppModel(watchStore: autoWS, quoteStore: autoQS, settingsStore: autoSS,
+                         calendarStore: autoCS, session: mockSession, now: { autoNow })
+autoModel.start(onQuotesChanged: {}, onSettingsChanged: {})
+expect(!autoModel.hasCalendarForCurrentYear(), "无日历文件时需自动拉取")
+try! autoCS.save(["2026": ["2026-10-01"]])
+expect(autoModel.hasCalendarForCurrentYear(), "有当年日历时无需拉取")
 
 // 13. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")

@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         rebuildTimerIfNeeded()
+        // 首次启动兜底：没有任何日历表时后台自动拉取一次（失败静默，保持工作日判断）。
+        if !model.hasCalendarForCurrentYear() {
+            Task { @MainActor in await model.updateCalendar() }
+        }
         // 独立的短周期时段检查：只负责交易状态翻转时刷新 badge，
         // 不依赖行情刷新间隔，确保到点自动显示/隐藏 ⏸。
         stateTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak model] _ in

@@ -73,7 +73,7 @@ public final class AppModel {
             source = try settingsStore.loadSource()
             refreshInterval = try settingsStore.loadInterval()
         } catch { lastError = error.localizedDescription }
-        // 安装运行时交易日历：拉取过的年份优先于内置表
+        // 安装运行时交易日历。是否需要首次自动拉取由调用方（AppDelegate）决定，便于测试隔离。
         TradingCalendar.install(calendarStore.load())
         stale = !quotes.isEmpty
         lastTradingState = isTrading()
@@ -87,6 +87,14 @@ public final class AppModel {
             lastTradingState = current
             notifyQuotes()
         }
+    }
+
+    /// 当前年份是否已有日历表（AppDelegate 据此决定首次启动是否自动拉取）。
+    public func hasCalendarForCurrentYear() -> Bool {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let year = String(cal.component(.year, from: now()))
+        return calendarStore.load()[year] != nil
     }
 
     /// 一键更新交易日历：拉取当前年 + 下一年，保存并立即生效。失败保留旧表并报错。
