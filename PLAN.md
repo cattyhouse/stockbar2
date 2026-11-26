@@ -14,7 +14,7 @@
 | 自动轮询限交易时段 | `TradingTime.swift` 闸门 09:30–11:30 / 13:00–15:00，周一至周五；`refresh(force: false)` 走闸门 |
 | 手动刷新不限时段 | 菜单「立即刷新」调用 `refresh(force: true)` 绕过闸门；添加股票、切换数据源同样 force |
 | 自动刷新间隔可设置 | 菜单「自动刷新」选 3/5/10/30/60 秒（默认 10，最小 3）；3 秒来自实测行情更新时间戳；`SettingsStore` 白名单校验 + 持久化；AppDelegate 按间隔重建定时器 |
-| 行情接口手动选择 | `QuoteSource` 枚举（腾讯/新浪/东财），菜单子菜单切换，保存到 `settings.json`，不自动切换 |
+| 行情接口手动选择 | `QuoteSource` 枚举（腾讯/新浪），菜单子菜单切换，保存到 `settings.json`，不自动切换 |
 | 增删自选 | 菜单「添加股票…」；每只股票行的子菜单「删除」，立即持久化 |
 | 一键安装+开机启动 | Makefile：`make install` 打包 .app + ad-hoc 签名 + LaunchAgent + 启动 |
 
@@ -24,7 +24,7 @@ Sources/
   Stockbar2Core/           # 纯逻辑，可自检
     Model.swift            # Quote / Watch / QuoteSource / 代码规范化
     TradingTime.swift      # 交易时段闸门（唯一判定）
-    QuoteService.swift     # 三数据源拉取+解析（腾讯/新浪/东财）+ GBK 解码 + 完整性校验
+    QuoteService.swift     # 两数据源拉取+解析（腾讯/新浪）+ GBK 解码 + 完整性校验
     SearchService.swift    # 腾讯 smartbox 搜索 + 解析
     Store.swift            # ~/.config/stockbar2/stocks.json
     QuoteStore.swift       # ~/.config/stockbar2/quotes.json（缓存）
@@ -43,7 +43,6 @@ Tests/Stockbar2SelfTest/   # 无 XCTest 依赖的自检 executable
 - 行情（手动选择，不自动切换）：
   - 腾讯 `https://qt.gtimg.cn/q=...`（GB18030，涨跌幅在字段 32）
   - 新浪 `https://hq.sinajs.cn/list=...`（需 Referer，涨跌幅由现价/昨收计算）
-  - 东财 `https://push2.eastmoney.com/api/qt/ulist.np/get`（JSON，f2/f3 按 f1 精度缩放）
   - 任一接口返回不完整即报错，不静默降级
 - 搜索：腾讯 smartbox `https://proxy.finance.qq.com/ifzqgtimg/appstock/smartbox/search/get`
 - 仅交易时段发请求；非交易时段用本地缓存展示并标 ⚠

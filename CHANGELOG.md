@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.6.1 (2026-11-26)
+
+- 去掉东方财富数据源：实测该接口对本机 IP 触发风控（curl/URLSession 连续空回复，HTTP=000），导致菜单持续显示 stale ⚠；保留腾讯/新浪两个稳定源
+- 删除 `QuoteSource.eastmoney`、东财请求/解析代码与专用 UA；菜单数据源子菜单只显示腾讯/新浪
+- 自检 41 项（含"只有两种数据源"回归断言），全部通过
+
 ## v0.6.0 (2026-11-26)
 
 依据 software-production 标准做完整审查 + speed 审查，修复全部 8 项 finding：

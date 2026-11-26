@@ -24,8 +24,6 @@ public enum QuoteError: LocalizedError {
 
 /// 网络边界常量（finding 2/4/7）。
 public enum QuoteLimits {
-    /// 东财 push2 风控要求浏览器特征 UA。
-    public static let browserUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
     /// 单次请求总超时（秒）。行情数据 3 秒更新，10 秒足够覆盖慢网络而不会长期挂起。
     public static let requestTimeout: TimeInterval = 10
     /// 单只股票字段合理涨跌幅上限（%）；涨跌停 30% 以内，留足余量。
@@ -53,7 +51,6 @@ public struct QuoteService {
         switch source {
         case .tencent: return try await fetchTencent(codes: codes, session: session)
         case .sina: return try await fetchSina(codes: codes, session: session)
-        case .eastmoney: return try await fetchEastmoney(codes: codes, session: session)
         }
     }
 
@@ -173,59 +170,6 @@ public struct QuoteService {
             guard percent.isFinite, abs(percent) <= QuoteLimits.maxAbsChangePercent else { continue }
             out[code] = Quote(code: code, name: fields[0], price: price,
                               changePercent: percent, decimals: decimals(for: code))
-        }
-        guard !out.isEmpty else { throw QuoteError.malformedData }
-        return out
-    }
-
-    // MARK: - 东方财富
-
-    private static func fetchEastmoney(codes: [String], session: URLSession) async throws -> [String: Quote] {
-        let keys = normalize(codes)
-        guard !keys.isEmpty else { return [:] }
-        let secids = keys.compactMap { eastmoneySecid(for: $0) }
-        var comps = URLComponents(string: "https://push2.eastmoney.com/api/qt/ulist.np/get")!
-        comps.queryItems = [
-            URLQueryItem(name: "secids", value: secids.joined(separator: ",")),
-            URLQueryItem(name: "fields", value: "f1,f2,f3,f12,f13,f14")
-        ]
-        guard let url = comps.url else { throw QuoteError.invalidResponse }
-        var req = URLRequest(url: url, timeoutInterval: QuoteLimits.requestTimeout)
-        // push2 对无浏览器特征的请求会直接断开连接（实测裸 curl 连续 5 次空回复，
-        // 加 UA + Referer 后立即 200），必须带正常请求头。
-        req.setValue(QuoteLimits.browserUserAgent, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://quote.eastmoney.com/", forHTTPHeaderField: "Referer")
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, response) = try await dataWithDeadline(for: req, session: session)
-        try checkHTTP(response)
-        return try parseEastmoneyChecked(data, expected: Set(keys))
-    }
-
-    public static func parseEastmoney(_ data: Data) throws -> [String: Quote] {
-        try parseEastmoneyChecked(data, expected: nil)
-    }
-
-    private static func parseEastmoneyChecked(_ data: Data, expected: Set<String>?) throws -> [String: Quote] {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rc = json["rc"] as? Int, rc == 0,
-              let payload = json["data"] as? [String: Any],
-              let diff = payload["diff"] as? [[String: Any]] else {
-            throw QuoteError.invalidResponse
-        }
-        var out: [String: Quote] = [:]
-        for item in diff {
-            guard let market = item["f13"] as? Int,
-                  let number = item["f12"] as? String,
-                  let code = quoteCode(secid: "\(market).\(number)"),
-                  expected?.contains(code) ?? true,
-                  let price = (item["f2"] as? NSNumber)?.doubleValue, price.isFinite, price > 0 else { continue }
-            let decimals = (item["f1"] as? Int) ?? 2
-            guard (0...4).contains(decimals) else { continue }
-            let percent = (item["f3"] as? NSNumber)?.doubleValue ?? 0
-            guard percent.isFinite, abs(percent) <= QuoteLimits.maxAbsChangePercent else { continue }
-            let name = item["f14"] as? String ?? ""
-            out[code] = Quote(code: code, name: name, price: price / pow(10, Double(decimals)),
-                              changePercent: percent / 100, decimals: decimals)
         }
         guard !out.isEmpty else { throw QuoteError.malformedData }
         return out
