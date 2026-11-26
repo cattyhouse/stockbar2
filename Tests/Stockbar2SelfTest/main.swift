@@ -8,9 +8,9 @@ func expect(_ condition: Bool, _ message: String) {
 
 // 1. 状态栏格式
 let up = Quote(code: "sh600519", name: "贵州茅台", price: 144, changePercent: 2.1, decimals: 2)
-expect(up.compactText() == "144.00 +2.1%", "上涨股票状态栏格式")
+expect(up.compactText() == "144.00 +2.10%", "上涨股票状态栏格式（涨跌幅两位小数）")
 let down = Quote(code: "sz000001", name: "平安银行", price: 65, changePercent: -3.2, decimals: 2)
-expect(down.compactText() == "65.00 -3.2%", "下跌股票状态栏格式")
+expect(down.compactText() == "65.00 -3.20%", "下跌股票状态栏格式（涨跌幅两位小数）")
 
 // 2. 代码规范化
 expect(Watch(code: "600519").normalizedCode == "sh600519", "沪市六位代码自动加 sh")

@@ -128,7 +128,7 @@ final class StatusBarController: NSObject {
     }
 
     private func percentText(_ value: Double) -> String {
-        String(format: "%+.1f%%", value)
+        String(format: "%+.2f%%", value)
     }
 
     @objc private func refreshNow() {

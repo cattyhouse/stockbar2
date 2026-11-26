@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## v0.5.2 (2026-11-26)
+
+- 涨跌幅显示改为两位小数：状态栏与下拉菜单均用 `%+.2f%%`（如 `+2.10%`、`-3.20%`）
+
 ## v0.5.1 (2026-11-26)
 
 - 修复 `make clean` 未删干净：BUILD_DIR 原硬编码 `.build/release/`，但当前 SwiftPM 实际产物在 `.build/out/Products/Release/`，导致约 132MB 缓存残留；改为 `swift build --show-bin-path` 动态取路径，clean 删整个 `.build/`

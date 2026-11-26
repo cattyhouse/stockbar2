@@ -42,7 +42,7 @@ public struct Quote: Codable, Equatable {
     }
 
     public func formatPercent(_ value: Double) -> String {
-        String(format: "%+.1f%%", value)
+        String(format: "%+.2f%%", value)
     }
 }
 
