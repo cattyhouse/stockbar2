@@ -54,6 +54,7 @@ make distclean    # clean + 删除 ~/.config/stockbar2（自选、设置、缓�
 - **立即刷新**：手动拉取一次。不受交易时段限制，盘前/盘后/周末也能用
 - **行情接口**：手动选择腾讯财经或新浪财经（默认腾讯）。不做自动故障切换，选择保存到 `settings.json`
 - **自动刷新**：可选 3 / 5 / 10 / 30 / 60 秒，默认 10 秒；改完立即生效
+- **更新交易日历…**：一键从网络拉取当年/下一年休市日，保存后立即生效（见下节）
 - **退出**：停止程序
 
 添加股票会立即刷新；切换数据源也会立即刷新（都不受交易时段闸门约束）。
@@ -75,28 +76,19 @@ make distclean    # clean + 删除 ~/.config/stockbar2（自选、设置、缓�
 
 均为免费公开接口、无 API Key、无 SLA；仅供个人参考，不构成投资建议。
 
-## 更新交易日历（每年一次）
+## 更新交易日历（每年一次，点一下即可）
 
-程序内置了一份 A 股休市日表（`Sources/Stockbar2Core/TradingCalendar.swift` 的 `closedDays2026`），用于避开法定节假日。每年更新一次即可，运行时不请求任何日历服务。
+菜单栏 →「**更新交易日历…**」，点一下即从网络拉取当年和下一年（如已发布）的交易日，用「周一至周五 − 交易日」算出休市日，保存到 `~/.config/stockbar2/calendar.json` 并**立即生效**（无需重编译、无需重启）。失败会弹窗说明原因，并保留原有日历。
+
+程序内置了 2026 年休市表作为兜底；没有拉取过的年份退化为「只按周一至周五 + 时段判断」。
 
 **数据源**：
-- 主源：`https://api.ashareapi.com/v1/trade-calendar?year=2027&trading_only=true`（返回全年交易日列表，免费无 Key）
-- 交叉核对：`https://fund.2morning.com/api/v1/calendar/is-trading?date=2027-10-01`（逐日判断，免费额度 10 次/分）
+- 主源：`https://api.ashareapi.com/v1/trade-calendar?year=<年份>&trading_only=true`（全年交易日列表，免费无 Key）
+- 交叉核对（手动抽查用）：`https://fund.2morning.com/api/v1/calendar/is-trading?date=2027-10-01`（逐日判断，免费额度 10 次/分）
 
-**更新步骤**（以 2027 年为例，通常 10–11 月官方公布次年安排后才有数据）：
+**何时更新**：通常每年 10–11 月国务院公布次年节假日安排后，API 才有下一年数据。届时点一次菜单即可；早于此时间只能拉到当年。
 
-1. 拉取次年交易日列表：
-   ```bash
-   curl -sS 'https://api.ashareapi.com/v1/trade-calendar?year=2027&trading_only=true' \
-     | python3 -c 'import sys,json,re; print(re.findall(r"\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*是\s*\|", json.load(sys.stdin)["data"]))'
-   ```
-2. 用「次年所有周一至周五 − 上一步的交易日」得到工作日休市日列表（约 19 天）。
-3. 抽查几个休市日，用交叉核对接口确认（`is_trading: false, reason: holiday`）。
-4. 编辑 `Sources/Stockbar2Core/TradingCalendar.swift`：把 `closedDays2026` 改名为 `closedDays2027`，替换数组内容，并同步修改 `isClosed()` 里的年份前缀判断（`"2027-"`）。
-5. 在 `Tests/Stockbar2SelfTest/main.swift` 的交易时段断言中补上几个 2027 年节假日。
-6. `make test` 全过 → `make install` 重新安装。
-
-未内置表的年份，程序退化为「只按周一至周五 + 时段判断」，不会误判为休市。
+**配置文件格式**：`~/.config/stockbar2/calendar.json`，形如 `{"2026": ["2026-01-01", ...]}`；权限 `0600`。手动删除该文件即恢复内置表。
 
 ## 如何观察它是否真的在发请求
 
@@ -133,4 +125,4 @@ nettop -p $(pgrep -x Stockbar2 | head -1) -l 1
 
 ## 自检覆盖
 
-`make test` 运行 64 项断言，包括：状态栏格式与两位小数、沪深北代码规范化、三种市场的数据源映射、行情解析的边界情况（时间戳缺失、NaN、字段不足、非法状态码）、搜索过滤与错误分类、交易时段边界、持久化与权限、数量上限、手动刷新与取消传播、以及**交易时段翻转时 ⏸ 的自动显示/消失与请求的真实暂停/恢复**。
+`make test` 运行 71 项断言，包括：状态栏格式与两位小数、沪深北代码规范化、三种市场的数据源映射、行情解析的边界情况（时间戳缺失、NaN、字段不足、非法状态码）、搜索过滤与错误分类、交易时段边界、持久化与权限、数量上限、手动刷新与取消传播、以及**交易时段翻转时 ⏸ 的自动显示/消失与请求的真实暂停/恢复**。

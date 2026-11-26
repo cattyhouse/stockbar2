@@ -116,6 +116,10 @@ final class StatusBarController: NSObject {
         intervalItem.submenu = intervalMenu
         menu.addItem(intervalItem)
 
+        let updateCal = NSMenuItem(title: "更新交易日历…", action: #selector(updateCalendar), keyEquivalent: "")
+        updateCal.target = self
+        menu.addItem(updateCal)
+
         menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
@@ -131,6 +135,24 @@ final class StatusBarController: NSObject {
     @objc private func refreshNow() {
         // 手动刷新：绕过交易时段限制，任何时候都发请求。
         Task { await model.refresh(force: true) }
+    }
+
+    @objc private func updateCalendar() {
+        Task {
+            await model.updateCalendar()
+            await MainActor.run {
+                let alert = NSAlert()
+                if let error = model.lastError {
+                    alert.messageText = "交易日历更新失败"
+                    alert.informativeText = error
+                } else {
+                    alert.messageText = "交易日历已更新"
+                    alert.informativeText = "已拉取当前及下一年交易日；已保存到 ~/.config/stockbar2/calendar.json 并立即生效。"
+                }
+                alert.addButton(withTitle: "好")
+                alert.runModal()
+            }
+        }
     }
 
     @objc private func selectInterval(_ sender: NSMenuItem) {

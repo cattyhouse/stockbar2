@@ -143,7 +143,8 @@ let qs = try! QuoteStore(fileURL: mDir.appendingPathComponent("quotes.json"))
 let ss = try! SettingsStore(fileURL: mDir.appendingPathComponent("settings.json"))
 try! ws.save([Watch(code: "sh600519", name: "测试")])
 let closed = date(2026,11,26,20,0)
-let m = AppModel(watchStore: ws, quoteStore: qs, settingsStore: ss, session: mockSession, now: { closed })
+let calStore = try! CalendarStore(fileURL: mDir.appendingPathComponent("calendar.json"))
+let m = AppModel(watchStore: ws, quoteStore: qs, settingsStore: ss, calendarStore: calStore, session: mockSession, now: { closed })
 m.start(onQuotesChanged: {}, onSettingsChanged: {})
 func waitUntil(_ deadline: TimeInterval = 0.2, _ cond: () -> Bool) {
     let end = Date().addingTimeInterval(deadline)
@@ -172,7 +173,7 @@ expect(StatusBadge.paused.symbol == " ⏸", "暂停符号")
 expect(StatusBadge.stale.symbol == " ⚠", "陈旧符号")
 expect(StatusBadge.none.symbol.isEmpty, "正常无符号")
 // 非交易时段（m）必须是 paused；交易时段行情正常时 none
-let mClosedModel = AppModel(watchStore: ws, quoteStore: qs, settingsStore: ss, session: mockSession, now: { closed })
+let mClosedModel = AppModel(watchStore: ws, quoteStore: qs, settingsStore: ss, calendarStore: calStore, session: mockSession, now: { closed })
 mClosedModel.start(onQuotesChanged: {}, onSettingsChanged: {})
 expect(mClosedModel.badge == .paused, "非交易时段 badge=paused")
 
@@ -203,8 +204,9 @@ let scSS = try! SettingsStore(fileURL: scDir.appendingPathComponent("set.json"))
 try! scWS.save([Watch(code:"sh600519", name:"测试")])
 var trading = true                       // 可注入的时段开关
 var renderCalls = 0
+let scCalStore = try! CalendarStore(fileURL: scDir.appendingPathComponent("calendar.json"))
 let scModel = AppModel(watchStore: scWS, quoteStore: scQS, settingsStore: scSS,
-                       session: scSession, isTrading: { trading })
+                       calendarStore: scCalStore, session: scSession, isTrading: { trading })
 scModel.start(onQuotesChanged: { renderCalls += 1 }, onSettingsChanged: {})
 // start() 内部会异步 refresh（@MainActor）；必须用异步等待，不能用 Thread.sleep 阻塞主线程。
 for _ in 0..<50 where StateCaptureProtocol.count == 0 { try? await Task.sleep(nanoseconds: 20_000_000) }
@@ -230,6 +232,35 @@ expect(scModel.badge != .paused, "恢复交易：暂停图标自动消失")
 expect(renderCalls > before2, "恢复交易：自动触发 UI 重绘")
 await scModel.refresh(force: false)
 expect(StateCaptureProtocol.count == 1, "恢复交易：请求恢复")
+
+// 13a. 交易日历：解析 / 持久化 / 运行时表覆盖内置表
+let calText = """
+### A股交易日历（2026-01-01 ~ 2026-12-31）
+
+| 日期 | 是否交易日 | 本周最后交易日 |
+| --- | --- | --- |
+| 2026-01-01 | 否 | 否 |
+| 2026-01-02 | 否 | 否 |
+| 2026-01-05 | 是 | 是 |
+| 2026-01-06 | 是 | 否 |
+"""
+let parsedCal = try! CalendarService.parseClosedDays(calText.data(using: .utf8)!, year: 2026)
+expect(parsedCal.contains("2026-01-01") && parsedCal.contains("2026-01-02"), "交易日历解析出休市日")
+expect(!parsedCal.contains("2026-01-05"), "交易日不进休市表")
+// 真实 API 的 JSON 信封格式（data 是转义字符串）
+let envelope = "{\"ok\":true,\"data\":\"| 2026-01-05 | 是 | 否 |\\n| 2026-01-01 | 否 | 否 |\"}".data(using: .utf8)!
+let fromEnvelope = try! CalendarService.parseClosedDays(envelope, year: 2026)
+expect(fromEnvelope.contains("2026-01-01") && !fromEnvelope.contains("2026-01-05"), "JSON 信封格式解析")
+expectThrows("空交易日数据抛错") { _ = try CalendarService.parseClosedDays("no data".data(using: .utf8)!, year: 2026) }
+let csDir = tmpDir("calstore")
+let cs = try! CalendarStore(fileURL: csDir.appendingPathComponent("calendar.json"))
+try! cs.save(["2026": ["2026-01-01", "2026-10-01"]])
+expect(cs.load()["2026"]?.contains("2026-10-01") == true, "交易日历持久化")
+// 运行时表优先于内置表：注入一张把 10-01 标为交易日的表，则 10-01 应算交易
+TradingCalendar.install(["2026": []])
+expect(isTradingTime(date(2026,10,1,10,0)), "运行时表覆盖内置表（10-01 变交易）")
+TradingCalendar.install([:])  // 恢复内置表
+expect(!isTradingTime(date(2026,10,1,10,0)), "恢复内置表后 10-01 休市")
 
 // 13. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")

@@ -5,6 +5,7 @@ public final class AppModel {
     public let watchStore: WatchStore
     public let quoteStore: QuoteStore
     public let settingsStore: SettingsStore
+    public let calendarStore: CalendarStore
     let session: URLSession
     let now: () -> Date
 
@@ -35,6 +36,7 @@ public final class AppModel {
         watchStore: WatchStore,
         quoteStore: QuoteStore,
         settingsStore: SettingsStore,
+        calendarStore: CalendarStore,
         session: URLSession = .shared,
         now: @escaping () -> Date = { Date() },
         isTrading: ((() -> Bool))? = nil
@@ -42,6 +44,7 @@ public final class AppModel {
         self.watchStore = watchStore
         self.quoteStore = quoteStore
         self.settingsStore = settingsStore
+        self.calendarStore = calendarStore
         self.session = session
         self.now = now
         self.isTrading = isTrading ?? { isTradingTime(now()) }
@@ -53,7 +56,8 @@ public final class AppModel {
             try self.init(
                 watchStore: WatchStore(),
                 quoteStore: QuoteStore(),
-                settingsStore: SettingsStore()
+                settingsStore: SettingsStore(),
+                calendarStore: CalendarStore()
             )
         } catch {
             fatalError("无法初始化配置目录: \(error.localizedDescription)")
@@ -63,35 +67,54 @@ public final class AppModel {
     public func start(onQuotesChanged: @escaping () -> Void, onSettingsChanged: @escaping () -> Void) {
         self.onQuotesChanged = onQuotesChanged
         self.onSettingsChanged = onSettingsChanged
-        do {
-            watches = try watchStore.load()
-        } catch {
-            lastError = error.localizedDescription
-        }
-        do {
-            quotes = try quoteStore.load()
-        } catch {
-            lastError = error.localizedDescription
-        }
+        do { watches = try watchStore.load() } catch { lastError = error.localizedDescription }
+        do { quotes = try quoteStore.load() } catch { lastError = error.localizedDescription }
         do {
             source = try settingsStore.loadSource()
             refreshInterval = try settingsStore.loadInterval()
-        } catch {
-            lastError = error.localizedDescription
-        }
+        } catch { lastError = error.localizedDescription }
+        // 安装运行时交易日历：拉取过的年份优先于内置表
+        TradingCalendar.install(calendarStore.load())
         stale = !quotes.isEmpty
         lastTradingState = isTrading()
         Task { await refresh() }
     }
 
     /// 由独立的短周期定时器调用：只在交易状态翻转时通知 UI 重新渲染 badge。
-    /// 这样即使行情刷新间隔很长，⏸ 也能在边界后及时处理。
     public func checkTradingState() {
         let current = isTrading()
         if lastTradingState != current {
             lastTradingState = current
             notifyQuotes()
         }
+    }
+
+    /// 一键更新交易日历：拉取当前年 + 下一年，保存并立即生效。失败保留旧表并报错。
+    public func updateCalendar() async {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let currentYear = cal.component(.year, from: now())
+        var years = calendarStore.load()
+        var succeeded = 0
+        for year in [currentYear, currentYear + 1] {
+            do {
+                let closed = try await CalendarService.fetchClosedDays(year: year, session: session)
+                years[String(year)] = closed
+                succeeded += 1
+            } catch {
+                // 下一年数据尚未发布属正常；当前年失败要报错。
+                if year == currentYear { lastError = error.localizedDescription }
+            }
+        }
+        guard succeeded > 0 else { notifyQuotes(); return }
+        do {
+            try calendarStore.save(years)
+            TradingCalendar.install(years)
+            lastError = nil
+        } catch {
+            lastError = error.localizedDescription
+        }
+        notifyQuotes()
     }
 
     public func add(_ result: SearchResult) {
@@ -133,10 +156,7 @@ public final class AppModel {
 
     /// force=false：交易时段内自动轮询；force=true：用户主动操作，不受时段限制。
     public func refresh(force: Bool = false) async {
-        guard force || isTrading() else {
-            notifyQuotes()
-            return
-        }
+        guard force || isTrading() else { notifyQuotes(); return }
         refreshTask?.cancel()
         let task = Task {
             do {
