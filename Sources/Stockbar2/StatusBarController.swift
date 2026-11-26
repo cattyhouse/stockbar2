@@ -106,6 +106,19 @@ final class StatusBarController: NSObject {
         sourceItem.submenu = sourceMenu
         menu.addItem(sourceItem)
 
+        // 自动刷新间隔子菜单：10s（默认）/ 5s / 30s / 60s
+        let intervalMenu = NSMenu()
+        for seconds in [SettingsStore.defaultInterval] + SettingsStore.allowedIntervals {
+            let item = NSMenuItem(title: "\(seconds) 秒", action: #selector(selectInterval(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = seconds
+            item.state = (seconds == model.refreshInterval) ? .on : .off
+            intervalMenu.addItem(item)
+        }
+        let intervalItem = NSMenuItem(title: "自动刷新: \(model.refreshInterval)s", action: nil, keyEquivalent: "")
+        intervalItem.submenu = intervalMenu
+        menu.addItem(intervalItem)
+
         menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
@@ -121,6 +134,12 @@ final class StatusBarController: NSObject {
     @objc private func refreshNow() {
         // 手动刷新：绕过交易时段限制，任何时候都发请求。
         Task { await model.refresh(force: true) }
+    }
+
+    @objc private func selectInterval(_ sender: NSMenuItem) {
+        guard let seconds = sender.representedObject as? Int else { return }
+        model.setRefreshInterval(seconds)
+        render()
     }
 
     @objc private func removeStock(_ sender: NSMenuItem) {

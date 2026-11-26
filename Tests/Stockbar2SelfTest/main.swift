@@ -73,6 +73,16 @@ let settings = SettingsStore(fileURL: tmpSettings)
 expect(settings.loadSource() == .tencent, "默认数据源为腾讯")
 settings.saveSource(.sina)
 expect(settings.loadSource() == .sina, "数据源设置可持久化")
+// 自动刷新间隔：默认 10s，可选 5/30/60
+expect(settings.loadInterval() == 10, "默认刷新间隔 10 秒")
+for interval in [5, 30, 60] {
+    settings.saveInterval(interval)
+    expect(settings.loadInterval() == interval, "刷新间隔可设为 \(interval) 秒")
+}
+settings.saveInterval(999) // 非法值应回落到默认
+expect(settings.loadInterval() == 10, "非法间隔回落到 10 秒")
+// 数据源与间隔共存于同一文件
+expect(settings.loadSource() == .sina, "间隔设置不影响数据源")
 try? FileManager.default.removeItem(at: tmpSettings)
 
 // 10. 自选股的增删持久化

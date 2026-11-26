@@ -14,6 +14,7 @@ public final class AppModel {
     public private(set) var stale = true
     public private(set) var lastError: String?
     public private(set) var source: QuoteSource = .tencent
+    public private(set) var refreshInterval: Int = SettingsStore.defaultInterval
 
     private var onUpdate: (() -> Void)?
     private var refreshTask: Task<Void, Never>?
@@ -31,6 +32,7 @@ public final class AppModel {
         watches = watchStore.load()
         quotes = quoteStore.load()
         source = settingsStore.loadSource()
+        refreshInterval = settingsStore.loadInterval()
         stale = !quotes.isEmpty   // 启动展示缓存；若缓存存在则标记旧数据
         Task { await refresh() } // 内部会检查交易时段
     }
@@ -51,6 +53,13 @@ public final class AppModel {
         quotes[code] = nil
         persistWatches()
         persistQuotes()
+        onUpdate?()
+    }
+
+    /// 设置自动刷新间隔（秒）；同时持久化并通知 UI 重建定时器。
+    public func setRefreshInterval(_ seconds: Int) {
+        refreshInterval = seconds
+        settingsStore.saveInterval(seconds)
         onUpdate?()
     }
 

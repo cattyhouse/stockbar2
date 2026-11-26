@@ -14,13 +14,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = AppModel()
         controller = StatusBarController(model: model)
-        model.start { [weak controller] in
-            Task { @MainActor in controller?.render() }
+        model.start { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                self.controller?.render()
+                self.rebuildTimerIfNeeded()
+            }
         }
-        // 交易时段内每 10 秒刷新；refresh() 内部还有二次闸门。
-        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak model] _ in
+        rebuildTimerIfNeeded()
+    }
+
+    /// 按当前 model.refreshInterval 重建定时器。只有间隔变化时才重建，避免每次刷新都重置计时。
+    @MainActor private func rebuildTimerIfNeeded() {
+        guard let model else { return }
+        let interval = TimeInterval(model.refreshInterval)
+        if let timer, timer.timeInterval == interval { return }
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak model] _ in
             guard let model else { return }
-            Task { @MainActor in await model.refresh() }
+            // 自动轮询走交易时段闸门；手动刷新才 force。
+            Task { @MainActor in await model.refresh(force: false) }
         }
     }
 

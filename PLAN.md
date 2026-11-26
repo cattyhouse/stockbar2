@@ -13,6 +13,7 @@
 | 只显示，无持仓 | 模型中不含成本/数量/盈亏字段 |
 | 自动轮询限交易时段 | `TradingTime.swift` 闸门 09:30–11:30 / 13:00–15:00，周一至周五；`refresh(force: false)` 走闸门 |
 | 手动刷新不限时段 | 菜单「立即刷新」调用 `refresh(force: true)` 绕过闸门；添加股票、切换数据源同样 force |
+| 自动刷新间隔可设置 | 菜单「自动刷新」选 5/30/60 秒（默认 10，最低 5）；`SettingsStore` 白名单校验 + 持久化；AppDelegate 按间隔重建定时器 |
 | 行情接口手动选择 | `QuoteSource` 枚举（腾讯/新浪/东财），菜单子菜单切换，保存到 `settings.json`，不自动切换 |
 | 增删自选 | 菜单「添加股票…」；每只股票行的子菜单「删除」，立即持久化 |
 | 一键安装+开机启动 | Makefile：`make install` 打包 .app + ad-hoc 签名 + LaunchAgent + 启动 |
