@@ -1,25 +1,40 @@
 import Foundation
 
 public struct WatchStore {
-    let fileURL: URL
+    public let fileURL: URL
 
-    public init(fileURL: URL? = nil) {
-        if let fileURL { self.fileURL = fileURL } else {
-            let dir = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".config/stockbar2", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            self.fileURL = dir.appendingPathComponent("stocks.json")
+    public init(fileURL: URL? = nil) throws {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            self.fileURL = try PersistentLimits.configDirectory()
+                .appendingPathComponent("stocks.json")
         }
     }
 
-    public func load() -> [Watch] {
-        guard let data = try? Data(contentsOf: fileURL),
-              let list = try? JSONDecoder().decode([Watch].self, from: data) else { return [] }
-        return list.filter { $0.isValidAStock }
+    /// 区分 missing/corrupt/tooMany，不把错误伪装成空列表。
+    public func load() throws -> [Watch] {
+        let data: Data
+        do {
+            data = try PersistentLimits.readData(at: fileURL)
+        } catch ConfigError.missing {
+            return []
+        }
+        guard let list = try? JSONDecoder().decode([Watch].self, from: data) else {
+            throw ConfigError.corrupt
+        }
+        let valid = list.filter { $0.isValidAStock }
+        if valid.count > PersistentLimits.maxWatches {
+            throw ConfigError.tooManyItems(valid.count)
+        }
+        return valid
     }
 
-    public func save(_ watches: [Watch]) {
-        guard let data = try? JSONEncoder().encode(watches) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+    public func save(_ watches: [Watch]) throws {
+        if watches.count > PersistentLimits.maxWatches {
+            throw ConfigError.tooManyItems(watches.count)
+        }
+        let data = try JSONEncoder().encode(watches)
+        try PersistentLimits.writeData(data, to: fileURL)
     }
 }

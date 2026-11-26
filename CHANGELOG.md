@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## v0.6.0 (2026-11-26)
+
+依据 software-production 标准做完整审查 + speed 审查，修复全部 8 项 finding：
+- F1 北交所：裸 9/8 开头归 `bj`，东财 `0.920002` 正确解析为 `bj920002`，双向 secid 映射
+- F2 网络请求 deadline 10s + Task 取消传播到 URLSessionTask（含 continuation 立即 resume）
+- F3 持久化错误可见化、配置目录 0700/文件 0600、corrupt/missing/tooLarge 分类
+- F4 行情解析字段身份/时间戳/isFinite/涨跌幅上限校验；东财 rc!=0 报错；集合完整性校验
+- F5 拆分 onQuotesChanged/onSettingsChanged 回调，定时器不再被行情刷新重建
+- F6 搜索 HTTP 状态检查、错误分类与超时；UI 显示具体错误
+- F7 自选上限 100、配置 64KiB、请求分批 50
+- F8 Makefile 原子安装：先装临时目录 + codesign verify，成功后 mv 替换；去掉 pkill
+- 东财风控修复：push2 裸请求被断开（实测连续 5 次空回复），加浏览器 UA + Referer 后正常
+- 自检扩展到 45 项（含全部 finding 回归）；新增 SPEED-AUDIT.md
+
 ## v0.5.4 (2026-11-26)
 
 - 修复 `make clean` 约 0.7 秒的明显延迟：Makefile 顶部 `$(shell swift build --show-bin-path)` 在每次解析时都启动 swiftpm；改为静态产物路径 `.build/out/Products/Release`，clean 实测降到 0.01–0.03 秒

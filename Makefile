@@ -12,6 +12,7 @@ BUILD_DIR     := $(BUILD_ROOT)/out/Products/Release
 STAGE_DIR     := $(BUILD_ROOT)/stage
 APP_BUNDLE    := $(STAGE_DIR)/$(APP_NAME).app
 INSTALL_PATH  := /Applications/$(APP_NAME).app
+STAGED_INSTALL:= /Applications/.$(APP_NAME).new.app
 LAUNCH_AGENT  := $(HOME)/Library/LaunchAgents/$(BUNDLE_ID).plist
 EXE           := $(BUILD_DIR)/$(APP_NAME)
 
@@ -50,12 +51,19 @@ $(APP_BUNDLE): build
 install: $(APP_BUNDLE)
 	@echo "→ 停止旧实例"
 	@launchctl bootout gui/$$(id -u)/$(BUNDLE_ID) 2>/dev/null || true
-	@pkill -x "$(APP_NAME)" 2>/dev/null || true
-	@echo "→ 安装到 $(INSTALL_PATH)"
+	@echo "→ 原子安装到 $(INSTALL_PATH)"
+	@rm -rf "$(STAGED_INSTALL)"
+	@cp -R "$(APP_BUNDLE)" "$(STAGED_INSTALL)"
+	@codesign --verify --deep --strict "$(STAGED_INSTALL)" || { rm -rf "$(STAGED_INSTALL)"; exit 1; }
+	@test -x "$(STAGED_INSTALL)/Contents/MacOS/$(APP_NAME)" || { rm -rf "$(STAGED_INSTALL)"; exit 1; }
 	@if [ -e "$(INSTALL_PATH)" ]; then \
-	  rm -rf "$(INSTALL_PATH)"; \
+	  mv "$(INSTALL_PATH)" "$(INSTALL_PATH).old"; \
 	fi
-	@cp -R "$(APP_BUNDLE)" "$(INSTALL_PATH)"
+	@mv "$(STAGED_INSTALL)" "$(INSTALL_PATH)" || { \
+	  [ -e "$(INSTALL_PATH).old" ] && mv "$(INSTALL_PATH).old" "$(INSTALL_PATH)"; \
+	  exit 1; \
+	}
+	@rm -rf "$(INSTALL_PATH).old"
 	@echo "→ 注册开机启动: $(LAUNCH_AGENT)"
 	@mkdir -p "$(HOME)/Library/LaunchAgents"
 	@printf '%s\n' \
@@ -74,7 +82,8 @@ install: $(APP_BUNDLE)
 	  launchctl print gui/$$(id -u)/$(BUNDLE_ID) >/dev/null 2>&1 || break; \
 	  sleep 0.3; \
 	 done
-	@launchctl bootstrap gui/$$(id -u) "$(LAUNCH_AGENT)"
+	@launchctl bootstrap gui/$$(id -u) "$(LAUNCH_AGENT)" 2>/dev/null || \
+	  launchctl kickstart -k gui/$$(id -u)/$(BUNDLE_ID)
 	@echo "→ 已启动 $(APP_NAME)。菜单栏应可见行情；日志: ~/.config/stockbar2/ 或 Console.app"
 	@echo "→ 取消开机启动: make uninstall"
 
@@ -82,8 +91,7 @@ uninstall:
 	@echo "→ 停止并移除开机启动"
 	@launchctl bootout gui/$$(id -u)/$(BUNDLE_ID) 2>/dev/null || true
 	@rm -f "$(LAUNCH_AGENT)"
-	@pkill -x "$(APP_NAME)" 2>/dev/null || true
-	@rm -rf "$(INSTALL_PATH)"
+	@rm -rf "$(INSTALL_PATH)" "$(INSTALL_PATH).old" "$(STAGED_INSTALL)"
 	@echo "已卸载"
 
 # clean：删掉整个 SwiftPM 构建缓存（含 .build/out/ 里的真实产物与中间文件）

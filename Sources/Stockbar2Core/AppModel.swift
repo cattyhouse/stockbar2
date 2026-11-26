@@ -2,11 +2,10 @@ import Foundation
 
 @MainActor
 public final class AppModel {
-    let watchStore: WatchStore
-    let quoteStore: QuoteStore
-    let settingsStore: SettingsStore
+    public let watchStore: WatchStore
+    public let quoteStore: QuoteStore
+    public let settingsStore: SettingsStore
     let session: URLSession
-    /// 可注入的“当前时间”，便于测试交易时段闸门。生产用 Date.init。
     let now: () -> Date
 
     public private(set) var watches: [Watch] = []
@@ -16,10 +15,18 @@ public final class AppModel {
     public private(set) var source: QuoteSource = .tencent
     public private(set) var refreshInterval: Int = SettingsStore.defaultInterval
 
-    private var onUpdate: (() -> Void)?
+    /// 拆分回调（finding 5）：行情变化与设置变化分开，避免重建定时器 fan-out。
+    private var onQuotesChanged: (() -> Void)?
+    private var onSettingsChanged: (() -> Void)?
     private var refreshTask: Task<Void, Never>?
 
-    public init(watchStore: WatchStore = WatchStore(), quoteStore: QuoteStore = QuoteStore(), settingsStore: SettingsStore = SettingsStore(), session: URLSession = .shared, now: @escaping () -> Date = { Date() }) {
+    public init(
+        watchStore: WatchStore,
+        quoteStore: QuoteStore,
+        settingsStore: SettingsStore,
+        session: URLSession = .shared,
+        now: @escaping () -> Date = { Date() }
+    ) {
         self.watchStore = watchStore
         self.quoteStore = quoteStore
         self.settingsStore = settingsStore
@@ -27,56 +34,83 @@ public final class AppModel {
         self.now = now
     }
 
-    public func start(onUpdate: @escaping () -> Void) {
-        self.onUpdate = onUpdate
-        watches = watchStore.load()
-        quotes = quoteStore.load()
-        source = settingsStore.loadSource()
-        refreshInterval = settingsStore.loadInterval()
-        stale = !quotes.isEmpty   // 启动展示缓存；若缓存存在则标记旧数据
-        Task { await refresh() } // 内部会检查交易时段
+    /// 便利构造器：默认使用 ~/.config/stockbar2。配置目录不可用时 fatalError（启动前置条件）。
+    public convenience init() {
+        do {
+            try self.init(
+                watchStore: WatchStore(),
+                quoteStore: QuoteStore(),
+                settingsStore: SettingsStore()
+            )
+        } catch {
+            fatalError("无法初始化配置目录: \(error.localizedDescription)")
+        }
     }
 
-    public func setOnUpdate(_ callback: @escaping () -> Void) {
-        onUpdate = callback
+    public func start(onQuotesChanged: @escaping () -> Void, onSettingsChanged: @escaping () -> Void) {
+        self.onQuotesChanged = onQuotesChanged
+        self.onSettingsChanged = onSettingsChanged
+        do {
+            watches = try watchStore.load()
+        } catch {
+            lastError = error.localizedDescription
+        }
+        do {
+            quotes = try quoteStore.load()
+        } catch {
+            lastError = error.localizedDescription
+        }
+        do {
+            source = try settingsStore.loadSource()
+            refreshInterval = try settingsStore.loadInterval()
+        } catch {
+            lastError = error.localizedDescription
+        }
+        stale = !quotes.isEmpty
+        Task { await refresh() }
     }
 
     public func add(_ result: SearchResult) {
         guard !watches.contains(where: { $0.normalizedCode == result.code }) else { return }
+        guard watches.count < PersistentLimits.maxWatches else {
+            lastError = ConfigError.tooManyItems(watches.count + 1).localizedDescription
+            notifyQuotes()
+            return
+        }
         watches.append(Watch(code: result.code, name: result.name))
-        persistWatches()
+        do { try watchStore.save(watches) } catch { lastError = error.localizedDescription }
         Task { await refresh(force: true) }
     }
 
     public func remove(code: String) {
         watches.removeAll { $0.normalizedCode == code }
         quotes[code] = nil
-        persistWatches()
-        persistQuotes()
-        onUpdate?()
+        do {
+            try watchStore.save(watches)
+            try quoteStore.save(quotes)
+        } catch { lastError = error.localizedDescription }
+        notifyQuotes()
     }
 
-    /// 设置自动刷新间隔（秒）；同时持久化并通知 UI 重建定时器。
     public func setRefreshInterval(_ seconds: Int) {
+        guard SettingsStore.allowedIntervals.contains(seconds) else { return }
         refreshInterval = seconds
-        settingsStore.saveInterval(seconds)
-        onUpdate?()
+        do { try settingsStore.saveInterval(seconds) } catch { lastError = error.localizedDescription }
+        onSettingsChanged?()
     }
 
-    /// 手动切换数据源：立即保存并重新拉取（用户主动行为，不受交易时段限制）。
     public func setSource(_ newSource: QuoteSource) {
         guard newSource != source else { return }
         source = newSource
-        settingsStore.saveSource(newSource)
+        do { try settingsStore.saveSource(newSource) } catch { lastError = error.localizedDescription }
+        onSettingsChanged?()
         Task { await refresh(force: true) }
     }
 
-    /// 刷新行情。
-    /// - force=false（自动轮询）：只在交易时段发请求。
-    /// - force=true（手动刷新/用户主动操作）：任何时候都发请求。
+    /// force=false：交易时段内自动轮询；force=true：用户主动操作，不受时段限制。
     public func refresh(force: Bool = false) async {
         guard force || isTradingTime(now()) else {
-            onUpdate?()
+            notifyQuotes()
             return
         }
         refreshTask?.cancel()
@@ -87,13 +121,16 @@ public final class AppModel {
                 quotes = fetched
                 stale = false
                 lastError = nil
-                quoteStore.save(fetched)
+                do { try quoteStore.save(fetched) } catch { lastError = error.localizedDescription }
+            } catch is CancellationError {
+                return
             } catch {
                 guard !Task.isCancelled else { return }
+                if let qe = error as? QuoteError, case .cancelled = qe { return }
                 stale = !quotes.isEmpty
                 lastError = error.localizedDescription
             }
-            onUpdate?()
+            notifyQuotes()
         }
         refreshTask = task
         await task.value
@@ -101,11 +138,8 @@ public final class AppModel {
 
     public func menuQuotes() -> [(Watch, Quote)] {
         let unknown = Quote(code: "", name: "", price: 0, changePercent: 0, decimals: 2)
-        return watches.map { watch in
-            (watch, quotes[watch.normalizedCode] ?? unknown)
-        }
+        return watches.map { watch in (watch, quotes[watch.normalizedCode] ?? unknown) }
     }
 
-    private func persistWatches() { watchStore.save(watches) }
-    private func persistQuotes() { quoteStore.save(quotes) }
+    private func notifyQuotes() { onQuotesChanged?() }
 }

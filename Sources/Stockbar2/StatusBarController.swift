@@ -16,9 +16,6 @@ final class StatusBarController: NSObject {
         item.menu = NSMenu()
         item.menu?.delegate = self
         render()
-        model.setOnUpdate { [weak self] in
-            Task { @MainActor in self?.render() }
-        }
     }
 
     func teardown() {
