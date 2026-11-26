@@ -73,12 +73,15 @@ let settings = SettingsStore(fileURL: tmpSettings)
 expect(settings.loadSource() == .tencent, "默认数据源为腾讯")
 settings.saveSource(.sina)
 expect(settings.loadSource() == .sina, "数据源设置可持久化")
-// 自动刷新间隔：默认 10s，可选 5/30/60
+// 自动刷新间隔：默认 10 秒，支持 3/5/10/30/60（3 秒为行情数据最小更新周期）
 expect(settings.loadInterval() == 10, "默认刷新间隔 10 秒")
-for interval in [5, 30, 60] {
+expect(SettingsStore.allowedIntervals == [3, 5, 10, 30, 60], "可选间隔含 3 秒最小值与默认 10 秒")
+for interval in [3, 5, 10, 30, 60] {
     settings.saveInterval(interval)
     expect(settings.loadInterval() == interval, "刷新间隔可设为 \(interval) 秒")
 }
+settings.saveInterval(2) // 低于数据更新周期，无意义，应回落
+expect(settings.loadInterval() == 10, "低于 3 秒的间隔回落到默认 10 秒")
 settings.saveInterval(999) // 非法值应回落到默认
 expect(settings.loadInterval() == 10, "非法间隔回落到 10 秒")
 // 数据源与间隔共存于同一文件

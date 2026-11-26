@@ -106,9 +106,9 @@ final class StatusBarController: NSObject {
         sourceItem.submenu = sourceMenu
         menu.addItem(sourceItem)
 
-        // 自动刷新间隔子菜单：10s（默认）/ 5s / 30s / 60s
+        // 自动刷新间隔子菜单：3s（数据最小更新周期）/ 5s / 10s（默认）/ 30s / 60s
         let intervalMenu = NSMenu()
-        for seconds in [SettingsStore.defaultInterval] + SettingsStore.allowedIntervals {
+        for seconds in SettingsStore.allowedIntervals {
             let item = NSMenuItem(title: "\(seconds) 秒", action: #selector(selectInterval(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = seconds

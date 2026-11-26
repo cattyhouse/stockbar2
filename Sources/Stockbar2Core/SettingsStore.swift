@@ -4,8 +4,10 @@ import Foundation
 public struct SettingsStore {
     let fileURL: URL
 
-    /// 允许的自动刷新间隔（秒）。最小 5 秒。
-    public static let allowedIntervals = [5, 30, 60]
+    /// 允许的自动刷新间隔（秒）。
+    /// 腾讯/A股公开行情数据约每 3 秒更新一次（实测时间戳严格 3 秒一跳），
+    /// 低于 3 秒只会拿到同一快照，故最小可选为 3 秒；默认保守取 10 秒。
+    public static let allowedIntervals = [3, 5, 10, 30, 60]
     public static let defaultInterval = 10
 
     public init(fileURL: URL? = nil) {
@@ -41,10 +43,10 @@ public struct SettingsStore {
         save(stored)
     }
 
-    /// 读取自动刷新间隔。合法值：5/30/60 或默认 10；其他值回落到 10。
+    /// 读取自动刷新间隔。合法值：3/5/10/30/60；其他值回落到默认 10。
     public func loadInterval() -> Int {
         guard let interval = load().interval,
-              interval == SettingsStore.defaultInterval || SettingsStore.allowedIntervals.contains(interval) else {
+              SettingsStore.allowedIntervals.contains(interval) else {
             return SettingsStore.defaultInterval
         }
         return interval
@@ -53,7 +55,7 @@ public struct SettingsStore {
     /// 保存自动刷新间隔；非法值回落到默认 10。
     public func saveInterval(_ interval: Int) {
         var stored = load()
-        stored.interval = (interval == SettingsStore.defaultInterval || SettingsStore.allowedIntervals.contains(interval))
+        stored.interval = SettingsStore.allowedIntervals.contains(interval)
             ? interval : SettingsStore.defaultInterval
         save(stored)
     }
