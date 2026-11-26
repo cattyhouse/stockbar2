@@ -2,10 +2,11 @@
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
 VERSION       := 0.1.0
-# SwiftPM 的产物路径在不同版本/构建系统下不同（.build/release 或 .build/out/Products/Release），
-# 用 show-bin-path 动态获取，避免硬编码导致 clean/install 路径错位。
 BUILD_ROOT    := $(CURDIR)/.build
-BUILD_DIR     := $(shell swift build -c release --show-bin-path 2>/dev/null)
+# 静态产物路径：新 SwiftPM 构建系统固定为 .build/out/Products/Release。
+# 不用 $(shell swift build --show-bin-path)：那会让每次 make（含 clean）都启动一次 swiftpm，
+# 多花约 0.7 秒，且 clean 删除 .build 后该值失效，导致 install 找不到 prerequisite。
+BUILD_DIR     := $(BUILD_ROOT)/out/Products/Release
 # 打包目录放在 SwiftPM 产物目录之外：否则反复重建/重签 .app 会改变产物目录内容，
 # 偶发触发 SwiftPM 全量重编。
 STAGE_DIR     := $(BUILD_ROOT)/stage
@@ -25,7 +26,8 @@ test:
 	swift run -c release Stockbar2SelfTest
 
 # 构造标准 .app bundle：二进制 + Info.plist + ad-hoc 签名
-$(APP_BUNDLE): $(EXE)
+$(APP_BUNDLE): build
+	@test -f "$(EXE)" || { echo "找不到构建产物: $(EXE)" >&2; exit 1; }
 	@rm -rf "$(APP_BUNDLE)"
 	@mkdir -p "$(APP_BUNDLE)/Contents/MacOS"
 	@cp "$(EXE)" "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"

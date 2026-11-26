@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.5.4 (2026-11-26)
+
+- 修复 `make clean` 约 0.7 秒的明显延迟：Makefile 顶部 `$(shell swift build --show-bin-path)` 在每次解析时都启动 swiftpm；改为静态产物路径 `.build/out/Products/Release`，clean 实测降到 0.01–0.03 秒
+- install 不再依赖动态路径：clean 后直接 `make install` 可正常工作
+
 ## v0.5.3 (2026-11-26)
 
 - 修复连续 `make install` 偶发全量重编：临时 `.app` 原打包在 SwiftPM 产物目录内，反复重建/重签会改变产物目录内容，偶发触发 SwiftPM 全量重编；现改到 `.build/stage/`，与产物目录隔离
