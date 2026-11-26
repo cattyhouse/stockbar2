@@ -70,6 +70,13 @@ func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
     cal.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
 }
 expect(isTradingTime(date(2026,11,26,9,30)), "交易时段 09:30")
+expect(isTradingTime(date(2026,11,26,9,15)), "开盘集合竞价 09:15")
+expect(isTradingTime(date(2026,11,26,9,25)), "开盘集合竞价 09:25")
+expect(!isTradingTime(date(2026,11,26,9,26)), "9:25–9:30 不交易")
+expect(!isTradingTime(date(2026,11,26,9,14)), "开盘前 09:14")
+expect(isTradingTime(date(2026,11,26,14,58)), "收盘集合竞价 14:58")
+expect(isTradingTime(date(2026,11,26,15,0)), "收盘 15:00 边界")
+expect(!isTradingTime(date(2026,11,26,15,1)), "收盘后 15:01")
 expect(!isTradingTime(date(2026,11,26,12,0)), "午休")
 expect(!isTradingTime(date(2026,11,28,10,0)), "周六")
 
