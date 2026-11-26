@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.5.1 (2026-11-26)
+
+- 修复 `make clean` 未删干净：BUILD_DIR 原硬编码 `.build/release/`，但当前 SwiftPM 实际产物在 `.build/out/Products/Release/`，导致约 132MB 缓存残留；改为 `swift build --show-bin-path` 动态取路径，clean 删整个 `.build/`
+- 新增 `make distclean`：clean + 删除 `~/.config/stockbar2`（自选/设置/缓存）
+- 实测：clean 后 `.build` 完全消失；重新 install 打包路径正确，App 正常运行
+
 ## v0.5.0 (2026-11-26)
 
 - 调查行情接口最小刷新时间：实测腾讯行情时间戳严格每 3 秒更新一次（10:11:57→10:12:00→10:12:03→…），低于 3 秒只会拿到同一快照；资料佐证「约 3 秒一次」，且 3 秒远低于各接口防封阈值

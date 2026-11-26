@@ -31,6 +31,8 @@ swift run -c release Stockbar2SelfTest
 make install     # 编译 + ad-hoc 签名 + 注册 LaunchAgent + 立即启动
 make uninstall   # 停止 + 移除 LaunchAgent + 删除 /Applications/Stockbar2.app
 make test        # 运行自检
+make clean       # 删除整个 SwiftPM 构建缓存（.build/，约 130MB）
+make distclean   # clean + 删除用户配置（自选/设置/行情缓存，不可恢复）
 ```
 
 - 菜单栏直接显示 `价格 涨跌幅`，例如 `1463.10 -0.80% | 12.45 +0.40%`

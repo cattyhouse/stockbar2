@@ -2,13 +2,16 @@
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
 VERSION       := 0.1.0
-BUILD_DIR     := $(CURDIR)/.build/release
+# SwiftPM 的产物路径在不同版本/构建系统下不同（.build/release 或 .build/out/Products/Release），
+# 用 show-bin-path 动态获取，避免硬编码导致 clean/install 路径错位。
+BUILD_ROOT    := $(CURDIR)/.build
+BUILD_DIR     := $(shell swift build -c release --show-bin-path 2>/dev/null)
 APP_BUNDLE    := $(BUILD_DIR)/$(APP_NAME).app
 INSTALL_PATH  := /Applications/$(APP_NAME).app
 LAUNCH_AGENT  := $(HOME)/Library/LaunchAgents/$(BUNDLE_ID).plist
 EXE           := $(BUILD_DIR)/$(APP_NAME)
 
-.PHONY: all build test install uninstall clean
+.PHONY: all build test install uninstall clean distclean
 
 all: build
 
@@ -78,5 +81,12 @@ uninstall:
 	@rm -rf "$(INSTALL_PATH)"
 	@echo "已卸载"
 
+# clean：删掉整个 SwiftPM 构建缓存（含 .build/out/ 里的真实产物与中间文件）
 clean:
-	rm -rf "$(BUILD_DIR)"
+	rm -rf "$(BUILD_ROOT)"
+	@echo "clean: removed $(BUILD_ROOT)"
+
+# distclean：clean + 删除用户配置（自选/设置/缓存），不可恢复
+distclean: clean
+	rm -rf "$(HOME)/.config/stockbar2"
+	@echo "distclean: removed ~/.config/stockbar2"
