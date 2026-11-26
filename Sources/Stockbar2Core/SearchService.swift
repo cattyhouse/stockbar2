@@ -82,7 +82,8 @@ public struct SearchService {
     }
 }
 
-private final class SearchTaskBox {
+/// 所有可变状态均在 lock 下访问，可安全跨并发域传递。
+private final class SearchTaskBox: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var continuation: CheckedContinuation<(Data, URLResponse), Error>?

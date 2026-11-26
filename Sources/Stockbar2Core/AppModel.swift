@@ -15,6 +15,12 @@ public final class AppModel {
     public private(set) var source: QuoteSource = .tencent
     public private(set) var refreshInterval: Int = SettingsStore.defaultInterval
 
+    /// 状态栏符号：非交易时段显示 ⏸（自动刷新暂停），交易时段请求失败显示 ⚠。
+    public var badge: StatusBadge {
+        if !isTradingTime(now()) { return .paused }
+        return stale ? .stale : .none
+    }
+
     /// 拆分回调（finding 5）：行情变化与设置变化分开，避免重建定时器 fan-out。
     private var onQuotesChanged: (() -> Void)?
     private var onSettingsChanged: (() -> Void)?

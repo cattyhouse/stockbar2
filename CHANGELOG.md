@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.6.2 (2026-11-26)
+
+- 消除全部编译 warning：TaskBox/SearchTaskBox 标注 `@unchecked Sendable`（内部 NSLock 保护全部状态）；Makefile 精确过滤 CLT-only 环境的 2 条固定 ld 搜索路径 warning，其他输出与失败码不受影响
+- 状态栏新增状态符号：⏸ 表示非交易时段自动刷新已停止（正常），⚠ 表示交易时段行情陈旧/请求失败；逻辑抽到 Core 的 `StatusBadge`，自检 45 项覆盖
+
 ## v0.6.1 (2026-11-26)
 
 - 去掉东方财富数据源：实测该接口对本机 IP 触发风控（curl/URLSession 连续空回复，HTTP=000），导致菜单持续显示 stale ⚠；保留腾讯/新浪两个稳定源

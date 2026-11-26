@@ -1,5 +1,20 @@
 import Foundation
 
+/// 状态栏右侧的状态符号（finding: 用户需要看出自动刷新是否暂停）。
+public enum StatusBadge: String {
+    case none       // 交易时段、行情正常
+    case paused     // 非交易时段，自动刷新已停止（正常）
+    case stale      // 交易时段但行情陈旧/请求失败（异常）
+
+    public var symbol: String {
+        switch self {
+        case .none: return ""
+        case .paused: return " ⏸"
+        case .stale: return " ⚠"
+        }
+    }
+}
+
 /// 手动选择的行情数据源（不做自动切换，由用户决定）。
 public enum QuoteSource: String, Codable, CaseIterable, Sendable {
     case tencent

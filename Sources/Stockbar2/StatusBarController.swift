@@ -30,12 +30,12 @@ final class StatusBarController: NSObject {
 
     func render() {
         let pairs = model.menuQuotes()
-        item.button?.attributedTitle = statusTitle(pairs: pairs, stale: model.stale)
+        item.button?.attributedTitle = statusTitle(pairs: pairs, badge: model.badge)
         rebuildMenu(pairs: pairs)
     }
 
     /// 状态栏文字：多只用 "|" 分隔，颜色与背景相反。
-    func statusTitle(pairs: [(Watch, Quote)], stale: Bool) -> NSAttributedString {
+    func statusTitle(pairs: [(Watch, Quote)], badge: StatusBadge) -> NSAttributedString {
         let parts = pairs.map { watch, quote -> NSAttributedString in
             let text = quote.price > 0 ? quote.compactText() : "\(watch.code) --"
             let color: NSColor = quote.changePercent > 0 ? .systemRed : quote.changePercent < 0 ? .systemGreen : .labelColor
@@ -48,7 +48,7 @@ final class StatusBarController: NSObject {
             }
             result.append(part)
         }
-        let suffix = stale && !pairs.isEmpty ? " ⚠" : ""
+        let suffix = badge.symbol
         if !suffix.isEmpty {
             result.append(NSAttributedString(string: suffix, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
         }

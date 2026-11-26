@@ -211,7 +211,8 @@ public struct QuoteService {
 
 /// 用锁保护的 URLSessionTask 持有者：onCancel 与 continuation 建立可能并发发生（finding 2）。
 /// cancel 必须同时 resume continuation，否则 Swift 侧会等到 URLSession 超时才返回（speed 规则 7）。
-private final class TaskBox {
+/// 所有可变状态都在 lock 下访问，故可安全跨并发域传递。
+private final class TaskBox: @unchecked Sendable {
     private let lock = NSLock()
     private var task: URLSessionTask?
     private var continuation: CheckedContinuation<(Data, URLResponse), Error>?

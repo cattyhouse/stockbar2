@@ -18,13 +18,18 @@ EXE           := $(BUILD_DIR)/$(APP_NAME)
 
 .PHONY: all build test install uninstall clean distclean
 
+# SwiftPM 在 CLT-only 机器上无条件给 ld 加两个不存在的搜索路径；这是工具链已知行为，
+# 与代码无关。只精确过滤这两条文本，其他 warning/error 原样显示且用 pipefail 保失败码。
+# 用 awk 子串过滤：只丢弃这两条固定的 ld 搜索路径 warning，其他输出原样保留。
+BUILD := set -o pipefail; swift build -c release 2>&1 | awk 'index($$0, x1)==0 && index($$0, x2)==0' x1="/Library/Developer/CommandLineTools/Developer/Library/Frameworks' not found" x2="/Library/Developer/CommandLineTools/Developer/usr/lib' not found"
+
 all: build
 
 build:
-	swift build -c release
+	@$(BUILD)
 
 test:
-	swift run -c release Stockbar2SelfTest
+	@set -o pipefail; swift run -c release Stockbar2SelfTest 2>&1 | awk 'index($$0, x1)==0 && index($$0, x2)==0' x1="/Library/Developer/CommandLineTools/Developer/Library/Frameworks' not found" x2="/Library/Developer/CommandLineTools/Developer/usr/lib' not found"
 
 # 构造标准 .app bundle：二进制 + Info.plist + ad-hoc 签名
 $(APP_BUNDLE): build

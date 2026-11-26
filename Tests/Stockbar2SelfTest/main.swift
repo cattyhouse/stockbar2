@@ -155,7 +155,16 @@ waitUntil(0.2) { CountingProtocol.cancelled >= 1 }
 expect(CountingProtocol.cancelled >= 1, "取消传播到 URLSessionTask")
 CountingProtocol.hang = false
 
-// 12. 错误分类 + 常量
+// 12. 状态栏符号：非交易时段 ⏸ / 交易时段异常 ⚠
+expect(StatusBadge.paused.symbol == " ⏸", "暂停符号")
+expect(StatusBadge.stale.symbol == " ⚠", "陈旧符号")
+expect(StatusBadge.none.symbol.isEmpty, "正常无符号")
+// 非交易时段（m）必须是 paused；交易时段行情正常时 none
+let mClosedModel = AppModel(watchStore: ws, quoteStore: qs, settingsStore: ss, session: mockSession, now: { closed })
+mClosedModel.start(onQuotesChanged: {}, onSettingsChanged: {})
+expect(mClosedModel.badge == .paused, "非交易时段 badge=paused")
+
+// 13. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")
 expect(QuoteLimits.requestTimeout == 10, "请求超时 10s")
 
