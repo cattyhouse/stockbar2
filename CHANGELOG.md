@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## v0.6.3 (2026-11-26)
+
+- 修复"源码未变 make install 仍全量重编 29s"：SwiftPM 6.4 新构建系统即使无变更也会交替全量重编；Makefile 改为用产物/源码 mtime 门槛，源码未变直接跳过 build
+- 实测：源码未变 install 0.12–0.20s；touch 源码后 4.1s 重建；随后又跳过
+- 保留 `make build` 为强制构建入口
+
 ## v0.6.2 (2026-11-26)
 
 - 消除全部编译 warning：TaskBox/SearchTaskBox 标注 `@unchecked Sendable`（内部 NSLock 保护全部状态）；Makefile 精确过滤 CLT-only 环境的 2 条固定 ld 搜索路径 warning，其他输出与失败码不受影响

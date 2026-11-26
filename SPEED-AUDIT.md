@@ -27,6 +27,7 @@
 - 自检：约 0.25s（若不做 teardown 跳过则约 10.6s，为固有 floor）
 - 增量 build：1.09 / 4.09s（与基线同分布）
 - install：4.28 / 1.26s（首次含 codesign verify，与基线同分布）
+- **v0.6.3 后**：源码未变 install 0.12–0.20s（mtime 门槛跳过 SwiftPM 的无谓全量重编）；源码变更后 4.1s
 - clean：0.05s
 
 ## 未优化项与理由

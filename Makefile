@@ -31,8 +31,14 @@ build:
 test:
 	@set -o pipefail; swift run -c release Stockbar2SelfTest 2>&1 | awk 'index($$0, x1)==0 && index($$0, x2)==0' x1="/Library/Developer/CommandLineTools/Developer/Library/Frameworks' not found" x2="/Library/Developer/CommandLineTools/Developer/usr/lib' not found"
 
+# 智能构建门槛：SwiftPM 6.4 新构建系统即使源码未变也会交替全量重编（约 4s）。
+# 这里用产物与源码的 mtime 判断，源码未变就跳过 build，纯安装从 ~29s 降到 ~1s。
+# 增量有效性由 mtime 保证：任何源文件/Package.swift 更新都会触发构建。
+$(EXE): $(shell find Sources -type f -name '*.swift') Package.swift
+	@$(BUILD)
+
 # 构造标准 .app bundle：二进制 + Info.plist + ad-hoc 签名
-$(APP_BUNDLE): build
+$(APP_BUNDLE): $(EXE)
 	@test -f "$(EXE)" || { echo "找不到构建产物: $(EXE)" >&2; exit 1; }
 	@rm -rf "$(APP_BUNDLE)"
 	@mkdir -p "$(APP_BUNDLE)/Contents/MacOS"

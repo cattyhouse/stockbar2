@@ -28,7 +28,7 @@ swift run -c release Stockbar2SelfTest
 一键安装到 `/Applications` 并开机运行：
 
 ```bash
-make install     # 编译 + ad-hoc 签名 + 注册 LaunchAgent + 立即启动
+make install     # 按需编译（源码未变则跳过）+ 签名 + 注册 LaunchAgent + 启动
 make uninstall   # 停止 + 移除 LaunchAgent + 删除 /Applications/Stockbar2.app
 make test        # 运行自检
 make clean       # 删除整个 SwiftPM 构建缓存（.build/，约 130MB）
