@@ -49,6 +49,87 @@ expect(!isTradingTime(date(2026, 11, 26, 15, 1)), "非交易时段：收盘后")
 expect(!isTradingTime(date(2026, 11, 26, 9, 29)), "非交易时段：开盘前")
 expect(!isTradingTime(date(2026, 11, 28, 10, 0)), "非交易时段：周六")
 
+// 6. 手动数据源：枚举与显示名
+expect(QuoteSource.allCases.map(\.rawValue) == ["tencent", "sina", "eastmoney"], "三种数据源可选")
+expect(QuoteSource.tencent.displayName == "腾讯财经", "腾讯显示名")
+expect(QuoteSource.sina.displayName == "新浪财经", "新浪显示名")
+expect(QuoteSource.eastmoney.displayName == "东方财富", "东财显示名")
+
+// 7. 新浪行情解析：var hq_str_sh600519="名称,今开,昨收,现价,...";
+let sinaText = "var hq_str_sh600519=\"贵州茅台,1470.000,1474.840,1462.110,1470.000,1462.010,1462.000,1462.100,249310,365647507.000,2026-11-26,10:03:30,00,\";"
+let sinaQuotes = QuoteService.parseSina(sinaText)
+expect(sinaQuotes["sh600519"]?.price == 1462.11, "新浪行情解析现价")
+expect(abs((sinaQuotes["sh600519"]?.changePercent ?? 0) - (-0.8605)) < 0.01, "新浪行情解析涨跌幅")
+expect(sinaQuotes["sh600519"]?.name == "贵州茅台", "新浪行情解析名称")
+
+// 8. 东财行情解析
+expect(quotes["sh600519"]?.decimals == 2, "股票保留两位小数")
+let etfDecimals = QuoteService.decimals(for: "sz159915")
+expect(etfDecimals == 3, "ETF 保留三位小数")
+
+// 9. 设置持久化：数据源可保存/读取，默认腾讯
+let tmpSettings = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("stockbar2-settings-\(UUID().uuidString).json")
+let settings = SettingsStore(fileURL: tmpSettings)
+expect(settings.loadSource() == .tencent, "默认数据源为腾讯")
+settings.saveSource(.sina)
+expect(settings.loadSource() == .sina, "数据源设置可持久化")
+try? FileManager.default.removeItem(at: tmpSettings)
+
+// 10. 自选股的增删持久化
+let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("stockbar2-store-\(UUID().uuidString)", isDirectory: true)
+try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+let tmpWatchStore = WatchStore(fileURL: tmpDir.appendingPathComponent("stocks.json"))
+tmpWatchStore.save([Watch(code: "sh600519", name: "贵州茅台"), Watch(code: "sz000001", name: "平安银行")])
+let loaded = tmpWatchStore.load()
+expect(loaded.count == 2, "自选股可保存并读取")
+tmpWatchStore.save(loaded.filter { $0.normalizedCode != "sz000001" })
+expect(tmpWatchStore.load().map(\.normalizedCode) == ["sh600519"], "删除自选股后持久化")
+try? FileManager.default.removeItem(at: tmpDir)
+
+// 11. 手动刷新不受交易时段限制（用 mock URLSession 统计请求次数）
+final class CountingProtocol: URLProtocol {
+    static var count = 0
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        CountingProtocol.count += 1
+        // 返回一只股票的合法腾讯格式响应
+        var fields = [String](repeating: "", count: 40)
+        fields[1] = "测试"; fields[2] = "600519"; fields[3] = "100.0"; fields[32] = "1.5"
+        let body = "v_sh600519=\"\(fields.joined(separator: "~"))\";".data(using: .utf8)!
+        let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+let config = URLSessionConfiguration.ephemeral
+config.protocolClasses = [CountingProtocol.self]
+let mockSession = URLSession(configuration: config)
+
+let modelTmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("sb2-force2-\(UUID().uuidString)", isDirectory: true)
+try? FileManager.default.createDirectory(at: modelTmp, withIntermediateDirectories: true)
+let ws2 = WatchStore(fileURL: modelTmp.appendingPathComponent("stocks.json"))
+let qs2 = QuoteStore(fileURL: modelTmp.appendingPathComponent("quotes.json"))
+let ss2 = SettingsStore(fileURL: modelTmp.appendingPathComponent("settings.json"))
+ws2.save([Watch(code: "sh600519", name: "测试")])
+
+let closedDate = date(2026, 11, 26, 20, 0) // 盘后
+let mClosed = AppModel(watchStore: ws2, quoteStore: qs2, settingsStore: ss2, session: mockSession, now: { closedDate })
+mClosed.setOnUpdate {}
+// 通过 start 加载 watches；start 内部会 refresh()（非交易时段应不发请求）
+CountingProtocol.count = 0
+mClosed.start {}
+try? await Task.sleep(nanoseconds: 200_000_000)
+expect(CountingProtocol.count == 0, "非交易时段：自动刷新不发请求")
+
+CountingProtocol.count = 0
+await mClosed.refresh(force: true)
+expect(CountingProtocol.count == 1, "非交易时段：手动刷新仍发请求")
+expect(mClosed.quotes["sh600519"]?.price == 100.0, "手动刷新成功更新行情")
+try? FileManager.default.removeItem(at: modelTmp)
+
 if failures.isEmpty {
     print("ALL PASS")
 } else {

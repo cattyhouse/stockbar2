@@ -1,5 +1,20 @@
 import Foundation
 
+/// 手动选择的行情数据源（不做自动切换，由用户决定）。
+public enum QuoteSource: String, Codable, CaseIterable, Sendable {
+    case tencent
+    case sina
+    case eastmoney
+
+    public var displayName: String {
+        switch self {
+        case .tencent: return "腾讯财经"
+        case .sina: return "新浪财经"
+        case .eastmoney: return "东方财富"
+        }
+    }
+}
+
 public struct Quote: Codable, Equatable {
     public let code: String
     public var name: String

@@ -75,7 +75,13 @@ final class StatusBarController: NSObject {
                     title = "\(watch.displayName)  --"
                 }
                 let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                row.isEnabled = false
+                // 子菜单：删除该股票
+                let rowMenu = NSMenu()
+                let delete = NSMenuItem(title: "删除 \(watch.displayName)", action: #selector(removeStock(_:)), keyEquivalent: "")
+                delete.target = self
+                delete.representedObject = watch.normalizedCode
+                rowMenu.addItem(delete)
+                row.submenu = rowMenu
                 menu.addItem(row)
             }
             menu.addItem(NSMenuItem.separator())
@@ -86,6 +92,20 @@ final class StatusBarController: NSObject {
         let add = NSMenuItem(title: "添加股票…", action: #selector(addStock), keyEquivalent: "a")
         add.target = self
         menu.addItem(add)
+
+        // 数据源子菜单：手动选择，不做自动切换
+        let sourceMenu = NSMenu()
+        for source in QuoteSource.allCases {
+            let item = NSMenuItem(title: source.displayName, action: #selector(selectSource(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = source.rawValue
+            item.state = (source == model.source) ? .on : .off
+            sourceMenu.addItem(item)
+        }
+        let sourceItem = NSMenuItem(title: "行情接口: \(model.source.displayName)", action: nil, keyEquivalent: "")
+        sourceItem.submenu = sourceMenu
+        menu.addItem(sourceItem)
+
         menu.addItem(NSMenuItem.separator())
         let quit = NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
@@ -99,7 +119,21 @@ final class StatusBarController: NSObject {
     }
 
     @objc private func refreshNow() {
-        Task { await model.refresh() }
+        // 手动刷新：绕过交易时段限制，任何时候都发请求。
+        Task { await model.refresh(force: true) }
+    }
+
+    @objc private func removeStock(_ sender: NSMenuItem) {
+        guard let code = sender.representedObject as? String else { return }
+        model.remove(code: code)
+        render()
+    }
+
+    @objc private func selectSource(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let source = QuoteSource(rawValue: raw) else { return }
+        model.setSource(source)
+        render()
     }
 
     @objc private func quit() {
