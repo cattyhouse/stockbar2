@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.7.1 (2026-11-26)
+
+- 修复菜单展开期间价格静止：Timer 原注册在默认 run loop mode，NSMenu 打开时 run loop 进入 eventTracking mode 导致定时器停摆；现改为 `RunLoop.main.add(timer, forMode: .common)`
+- 菜单改为结构/内容分离：仅在自选或设置变化时重建 NSMenu，行情更新只改每行标题，使已展开菜单也能实时刷新
+
 ## v0.7.0 (2026-11-26)
 
 - 菜单栏显示选择：每只股票子菜单「删除」上方新增「显示/隐藏」开关，只显示勾选的股票；默认全部显示、新股票默认显示；状态持久化到 stocks.json（旧配置缺字段默认显示）

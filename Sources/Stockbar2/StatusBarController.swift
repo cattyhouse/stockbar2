@@ -28,9 +28,34 @@ final class StatusBarController: NSObject {
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
     }
 
+    /// 菜单结构只在自选/设置变化时重建；行情更新只改每行标题，
+    /// 这样菜单展开期间价格也能实时刷新（重建 NSMenu 对已展开菜单无效）。
+    private var menuStructureKey: String = ""
+    private var rowItems: [String: NSMenuItem] = [:]
+
     func render() {
         item.button?.attributedTitle = statusTitle(pairs: model.statusBarQuotes(), badge: model.badge)
-        rebuildMenu(pairs: model.menuQuotes())
+        let pairs = model.menuQuotes()
+        let key = pairs.map { "\($0.0.normalizedCode)|\($0.0.name)|\($0.0.showInMenuBar)" }.joined(separator: ",")
+            + "#\(model.source.rawValue)#\(model.refreshInterval)"
+        if key != menuStructureKey {
+            menuStructureKey = key
+            rebuildMenu(pairs: pairs)
+        } else {
+            updateRowTitles(pairs: pairs)
+        }
+    }
+
+    /// 只更新已建菜单行的标题（保持菜单对象不变，已展开的菜单会立即重绘）。
+    private func updateRowTitles(pairs: [(Watch, Quote)]) {
+        for (watch, quote) in pairs {
+            guard let row = rowItems[watch.normalizedCode] else { continue }
+            row.title = quote.price > 0
+                ? "\(watch.displayName)  \(quote.formatPrice(quote.price))  \(percentText(quote.changePercent))"
+                : "\(watch.displayName)  --"
+            row.submenu?.items.first?.title = watch.showInMenuBar
+                ? "隐藏 \(watch.displayName)" : "显示 \(watch.displayName)"
+        }
     }
 
     /// 状态栏文字：多只用 "|" 分隔，颜色与背景相反。
@@ -57,6 +82,7 @@ final class StatusBarController: NSObject {
     private func rebuildMenu(pairs: [(Watch, Quote)]) {
         let menu = NSMenu()
         menu.delegate = self
+        rowItems.removeAll()
 
         if pairs.isEmpty {
             let empty = NSMenuItem(title: "尚未添加股票 — 点此添加", action: #selector(addStock), keyEquivalent: "")
@@ -82,6 +108,7 @@ final class StatusBarController: NSObject {
                 delete.representedObject = watch.normalizedCode
                 rowMenu.addItem(delete)
                 row.submenu = rowMenu
+                rowItems[watch.normalizedCode] = row
                 menu.addItem(row)
             }
             menu.addItem(NSMenuItem.separator())
