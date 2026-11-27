@@ -1,5 +1,10 @@
 # CHANGELOG
 
+## v0.7.2 (2026-11-26)
+
+- LaunchAgent 去掉 `KeepAlive`，只保留 `RunAtLoad`：登录时启动一次，用户退出后不再被 launchd 强行拉起
+- 实测：SIGTERM 结束进程后 launchd 状态为 not running，未自动重启
+
 ## v0.7.1 (2026-11-26)
 
 - 修复菜单展开期间价格静止：Timer 原注册在默认 run loop mode，NSMenu 打开时 run loop 进入 eventTracking mode 导致定时器停摆；现改为 `RunLoop.main.add(timer, forMode: .common)`

@@ -86,7 +86,6 @@ install: $(APP_BUNDLE)
 	  '<string>$(INSTALL_PATH)/Contents/MacOS/$(APP_NAME)</string>' \
 	  '</array>' \
 	  '<key>RunAtLoad</key><true/>' \
-	  '<key>KeepAlive</key><true/>' \
 	  '</dict></plist>' > "$(LAUNCH_AGENT)"
 	@launchctl bootout gui/$$(id -u)/$(BUNDLE_ID) 2>/dev/null || true
 	@for i in 1 2 3 4 5 6 7 8 9 10; do \
