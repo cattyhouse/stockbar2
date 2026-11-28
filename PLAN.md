@@ -39,6 +39,12 @@ Sources/
 Tests/Stockbar2SelfTest/   # 无 XCTest 依赖的自检 executable
 ```
 
+## swiftc 构建必须显式指定 SDK 版本
+链接时 `ld` 会把 `-target arm64-apple-macosx12.0` 的部署版本当作 SDK 版本，写进 `LC_BUILD_VERSION.sdk`。
+系统据此判定 App 面向旧 SDK，套用旧窗口渲染路径（标题栏 28pt 而非 32、窗口按钮约束 12 而非 14、圆角放大）。
+该差异对 AppKit API 完全不可见，只能读 Mach-O 发现。因此 Makefile 用 `PLATFORM_ARGS`
+显式传 `-platform_version macos <部署版本> <SDK版本>`。
+
 ## 为什么不用 XCTest，也不用 SwiftPM
 
 本机 Command Line Tools 编译 XCTest 测试 target 时报 `unable to resolve module dependency: 'XCTest'`（最小独立包也可复现，属环境限制），因此改用自检 executable。

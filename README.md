@@ -8,6 +8,10 @@
 
 前置条件：安装 Command Line Tools（`xcode-select --install`）。
 
+> **构建注意事项**：本项目直接用 `swiftc` 编译，链接时必须显式传入 SDK 版本
+> （Makefile 里的 `PLATFORM_ARGS`）。否则 `ld` 会把 `-target` 中的部署版本当作 SDK 版本写进
+> Mach-O，系统会因此套用旧的窗口渲染路径，表现为标题栏变矮、窗口按钮变小、圆角异常放大。
+
 ```bash
 cd ~/make/stockbar2
 make build        # 编译 release 版本

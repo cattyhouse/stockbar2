@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## v0.11.1 (2026-11-28)
+
+- 修复「股票设置」窗口标题栏偏矮、红黄绿按钮偏小、窗口圆角异常放大
+  - 根因：`ld` 把 `-target arm64-apple-macosx12.0` 里的部署版本（12.0）误当成 SDK 版本，
+    写进 Mach-O 的 `LC_BUILD_VERSION.sdk`。系统据此认为 App 面向 SDK 12.0 构建，
+    套用旧的窗口渲染路径：标题栏 28pt（应 32）、交通灯按钮约束 12（应 14）、圆角放大
+  - 这个差异**任何 AppKit API 都读不到**（`contentLayoutRect` 报 32、`closeButton.frame` 报 14×14），
+    只有直接读 Mach-O 才看得出来；排查时极易被 API 的"正确"返回值误导
+  - 修复：链接时显式传 `-Xlinker -platform_version -Xlinker macos -Xlinker <部署版本> -Xlinker <SDK版本>`；
+    部署目标仍为 macOS 12.0（`minos 12.0` 不变），仅补上正确的 SDK 标记
+  - 影响面：任何用 `swiftc` 手工构建的 macOS App 都会踩到，SwiftPM 不受影响
+- `make install` 的 Info.plist 生产版本号同步到 0.11.1
+
 ## v0.11.0 (2026-11-28)
 
 - 构建方式从 SwiftPM 换成直接调用 `swiftc`，`.build/` 体积 209 MB → **1.6 MB**
