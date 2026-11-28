@@ -477,16 +477,11 @@ final class StockRowView: NSTableCellView {
         let percent = fields.indices.contains(3) ? fields[3] : ""
         percentLabel.stringValue = percent
 
-        // 涨红跌绿；平盘与无行情都用中性色（不能按 +/- 前缀判断，否则 +0.00% 会被染红）
-        if percent.isEmpty {
-            percentLabel.textColor = .secondaryLabelColor
-        } else {
-            switch movement {
-            case .up: percentLabel.textColor = .systemRed
-            case .down: percentLabel.textColor = .systemGreen
-            case .flat: percentLabel.textColor = .labelColor
-            }
-        }
+        // 价格与涨跌幅同色：都取决于涨跌方向（平盘中性，不能按 +/- 前缀判断）。
+        // 无行情时价格为 "--"，不上涨跌色，避免把占位符染红/染绿。
+        let valueColor: NSColor = percent.isEmpty ? .secondaryLabelColor : movement.textColor
+        priceLabel.textColor = valueColor
+        percentLabel.textColor = valueColor
 
         // 列宽按整表统一值换算成点，保证每行同列起点一致
         nameWidth.constant = CGFloat(widths[.name] ?? 8) * StockRowView.unitWidth

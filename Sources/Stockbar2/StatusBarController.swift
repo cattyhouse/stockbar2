@@ -75,16 +75,12 @@ final class StatusBarController: NSObject {
     }
 
     /// 菜单行富文本：四列用 tab stop 对齐（不用空格凑），
-    /// 价格与涨跌幅按涨红跌绿着色；颜色只作用于这两列，名称和代码保持系统色。
+    /// 价格与涨跌幅都按涨红跌绿着色；名称和代码保持系统色。
     private func menuRowTitle(watch: Watch, quote: Quote, widths: [StockColumnLayout.Column: Int]) -> NSAttributedString {
         let fields = menuFields(watch: watch, quote: quote)
         let font = NSFont.menuFont(ofSize: 0)
-        let changeColor: NSColor
-        switch PriceMovement(changePercent: quote.changePercent) {
-        case .up: changeColor = .systemRed
-        case .down: changeColor = .systemGreen
-        case .flat: changeColor = .labelColor
-        }
+        // 价格与涨跌幅两列用同一颜色：都取决于涨跌方向。
+        let changeColor = PriceMovement(changePercent: quote.changePercent).textColor
         // 缺行情时价格列显示 "--" 更明确
         let priceText = fields[2].isEmpty ? "--" : fields[2]
         let percentText = fields[3]
@@ -96,10 +92,16 @@ final class StatusBarController: NSObject {
             NSTextTab(textAlignment: .left, location: CGFloat($0) * Self.tabPointWidth)
         }
 
+        // 名称、代码保持系统色；价格与涨跌幅着色。
         let text = NSMutableAttributedString(
-            string: "\(fields[0])\t\(fields[1])\t\(priceText)\t",
+            string: "\(fields[0])\t\(fields[1])\t",
             attributes: [.font: font, .paragraphStyle: style, .foregroundColor: NSColor.labelColor]
         )
+        // 缺行情（价格为 "--"）时不上涨跌色，避免把"--"染成红/绿造成误读。
+        let priceColor: NSColor = fields[2].isEmpty ? .secondaryLabelColor : changeColor
+        text.append(NSAttributedString(string: priceText + "\t", attributes: [
+            .font: font, .paragraphStyle: style, .foregroundColor: priceColor,
+        ]))
         if !percentText.isEmpty {
             text.append(NSAttributedString(string: percentText, attributes: [
                 .font: font, .paragraphStyle: style, .foregroundColor: changeColor,
