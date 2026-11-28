@@ -15,7 +15,7 @@ make test         # 运行自检（可注入时段、可模拟网络，验证全
 make install      # 安装到 /Applications + 注册开机启动 + 立即运行
 ```
 
-产物路径：`.build/out/Products/Release/Stockbar2`（`.build/release` 是它的符号链接）。
+产物路径：`.build/Stockbar2`（`.build/` 约 1.6 MB，只含本项目自己的产物）。
 
 推荐用 `make install` 运行。它会生成标准的 `Stockbar2.app`（`LSUIElement`，无 Dock 图标）、做 ad-hoc 签名、安装到 `/Applications`，并通过 LaunchAgent 开机自动启动。直接使用裸二进制不在支持范围内。
 
@@ -23,7 +23,7 @@ make install      # 安装到 /Applications + 注册开机启动 + 立即运行
 
 ```bash
 make uninstall    # 停止服务、删除 LaunchAgent 和 /Applications/Stockbar2.app
-make clean        # 删除 .build/ 构建缓存（约 209 MB，其中 198 MB 是系统框架的模块缓存）
+make clean        # 删除 .build/ 构建产物（约 1.6 MB）
 make distclean    # clean + 删除 ~/.config/stockbar2（自选、设置、缓存，不可恢复）
 ```
 

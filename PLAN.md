@@ -8,7 +8,7 @@
 |---|---|
 | 状态栏显示 `价格+涨跌幅` | `NSStatusItem.button.attributedTitle`，涨红跌绿，与背景反色 |
 | 显示全部自选 | 点击菜单栏弹 `NSMenu`，每行显示名称/现价/涨跌幅 |
-| 不装 Xcode 可编译 | SwiftPM + `swift build -c release`，只用 Foundation/AppKit |
+| 不装 Xcode 可编译 | 直接调用 `swiftc`（Makefile 两阶段：Core 出 `core.o`+`.swiftmodule`，再静态链接），只用 Foundation/AppKit |
 | 纯 Swift 原生 | 无 SwiftUI、无第三方依赖、无内嵌脚本 |
 | 只显示，无持仓 | 模型中不含成本/数量/盈亏字段 |
 | 自动轮询限交易时段 | `TradingTime.swift` 闸门 09:30–11:30 / 13:00–15:00，周一至周五；`refresh(force: false)` 走闸门 |
@@ -39,8 +39,16 @@ Sources/
 Tests/Stockbar2SelfTest/   # 无 XCTest 依赖的自检 executable
 ```
 
-## 为什么不用 XCTest
-本机 Command Line Tools 的 SwiftPM 编译测试 target 时报告 `unable to resolve module dependency: 'XCTest'`，用最小独立包复现同样错误，确认是环境限制而非代码问题。因此改用自检 executable，用 `swift run -c release Stockbar2SelfTest` 运行，断言覆盖格式、代码解析、行情解析、交易时段边界。
+## 为什么不用 XCTest，也不用 SwiftPM
+
+本机 Command Line Tools 编译 XCTest 测试 target 时报 `unable to resolve module dependency: 'XCTest'`（最小独立包也可复现，属环境限制），因此改用自检 executable。
+
+构建方式从 SwiftPM 换成直接调用 `swiftc`：
+- SwiftPM 把约 198 MB 的系统框架模块缓存（`AppKit.pcm` 等）放进 `.build/`，项目目录因此膨胀到 209 MB；`swiftc` 把同样的缓存放在系统缓存目录，项目内只剩自己的产物（约 1.6 MB）
+- 本项目只有两个可执行产物、无第三方依赖，SwiftPM 的依赖管理用不上
+- 代价：失去文件级增量编译，改任何源文件都要整模块重编（实测约 1.8 s，全量约 7 s）
+
+Core 是独立模块（App 与自检都 `import Stockbar2Core`），必须两阶段编译；且必须 `-wmo` 整模块编译，逐文件 `-c` 会因跨文件类型不可见而报 `cannot find type`。
 
 ## 数据来源
 - 行情（手动选择，不自动切换）：
@@ -57,7 +65,7 @@ Tests/Stockbar2SelfTest/   # 无 XCTest 依赖的自检 executable
 自选顺序的唯一真相是 `stocks.json` 的数组顺序。`AppModel.move(from:to:)` 只移动数组元素并立即持久化，`menuQuotes()`/`statusBarQuotes()` 都按该顺序输出，所以菜单列表与菜单栏文字天然一致。
 
 ## 验证清单
-- [x] `swift build -c release` 成功
+- [x] `make build`（swiftc）成功，产物无自定义 dylib 依赖
 - [x] `Stockbar2SelfTest` 全部 PASS
 - [x] 交易时段启动 App，状态栏渲染，缓存写入真实行情
 - [x] `make install` 成功：App 装入 `/Applications`，LaunchAgent state=running，缓存写入真实行情

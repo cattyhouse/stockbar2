@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## v0.11.0 (2026-11-28)
+
+- 构建方式从 SwiftPM 换成直接调用 `swiftc`，`.build/` 体积 209 MB → **1.6 MB**
+  - 原因：SwiftPM 把约 198 MB 系统框架模块缓存（`AppKit.pcm` 等）放在项目内；`swiftc` 用系统缓存目录
+  - 两阶段构建：Core 用 `-wmo` 整模块编译成 `core.o` + `.swiftmodule`，再与 App/自检静态链接
+  - 不能用 `-emit-library`：那样产物依赖 dylib，删掉即 dyld 报错（实测）
+  - 删除 `Package.swift`（已无引用）
+  - 用 `wildcard` 收集源文件，新增/删除文件无需改 Makefile（实测自动感知）
+  - 代价：失去文件级增量编译。改 App 层约 3.3 s，改 Core 约 3.6 s（重编 Core + 两个产物），
+    源码未变时 `make build` 仍为 0.05 s；`make install` 0.25 s
+  - 开启 `-warnings-as-errors`：构建零警告是硬性要求
+
 ## v0.10.2 (2026-11-28)
 
 - 安装包瘦身：`make install` 时对拷贝进 bundle 的二进制执行 `strip`

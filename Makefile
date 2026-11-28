@@ -1,60 +1,76 @@
 # Stockbar2 — 仅用 Command Line Tools 构建/安装，不需要 Xcode。
+#
+# 直接用 swiftc 而不是 SwiftPM：
+# - SwiftPM 会在 .build/ 里放约 198MB 的系统框架模块缓存（AppKit.pcm 等），
+#   项目目录因此显得很大；swiftc 把同样的缓存放在系统缓存目录，项目里只剩自己的产物。
+# - 本项目只有两个可执行产物、无第三方依赖，SwiftPM 的依赖管理派不上用场。
+# 代价：SwiftPM 的文件级增量编译没有了，改任何源文件都要整模块重编（实测约 1.8s）。
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
-VERSION       := 0.10.2
+VERSION       := 0.11.0
+
+SWIFTC        := $(shell xcrun --find swiftc)
+SDK           := $(shell xcrun --sdk macosx --show-sdk-path)
+TARGET        := $(shell uname -m)-apple-macosx12.0
+
 BUILD_ROOT    := $(CURDIR)/.build
-# 用 .build/release 而不是写死某个构建系统的内部布局：它是 SwiftPM 自己维护的稳定
-# 符号链接（native 指向 arm64-apple-macosx/release，swiftbuild 指向 out/Products/Release），
-# 切换构建系统不会失效。
-# 不用 $(shell swift build --show-bin-path)：那会让每次 make（含 clean）都启动一次 swiftpm，
-# 多花约 0.7 秒，且 clean 删除 .build 后该值失效，导致 install 找不到 prerequisite。
-BUILD_DIR     := $(BUILD_ROOT)/release
-# 打包目录放在 SwiftPM 产物目录之外：否则反复重建/重签 .app 会改变产物目录内容，
-# 偶发触发 SwiftPM 全量重编。
+OBJ_DIR       := $(BUILD_ROOT)/obj
 STAGE_DIR     := $(BUILD_ROOT)/stage
 APP_BUNDLE    := $(STAGE_DIR)/$(APP_NAME).app
 INSTALL_PATH  := /Applications/$(APP_NAME).app
 STAGED_INSTALL:= /Applications/.$(APP_NAME).new.app
 LAUNCH_AGENT  := $(HOME)/Library/LaunchAgents/$(BUNDLE_ID).plist
-EXE           := $(BUILD_DIR)/$(APP_NAME)
-SELFTEST_EXE  := $(BUILD_DIR)/$(APP_NAME)SelfTest
+
+EXE           := $(BUILD_ROOT)/$(APP_NAME)
+SELFTEST_EXE  := $(BUILD_ROOT)/$(APP_NAME)SelfTest
+CORE_OBJ      := $(OBJ_DIR)/$(APP_NAME)Core.o
+CORE_MODULE   := $(OBJ_DIR)/$(APP_NAME)Core.swiftmodule
+
+# 用 wildcard 而不是 find：源文件增删由 make 自动感知，不需要手改清单。
+CORE_SOURCES  := $(wildcard Sources/$(APP_NAME)Core/*.swift)
+APP_SOURCES   := $(wildcard Sources/$(APP_NAME)/*.swift)
+TEST_SOURCES  := $(wildcard Tests/$(APP_NAME)SelfTest/*.swift)
+
+# -warnings-as-errors：本项目要求零警告（历史遗留的 CLT-only ld 搜索路径警告已不再出现）。
+# -wmo：Swift 必须整模块一起编译才能跨文件解析类型，逐文件 -c 会报 cannot find type。
+SWIFT_FLAGS   := -swift-version 5 -O -sdk "$(SDK)" -target $(TARGET)
 
 .PHONY: all build test install uninstall clean distclean
 
-# SwiftPM 在 CLT-only 机器上无条件给 ld 加两个不存在的搜索路径；这是工具链已知行为，
-# 与代码无关。只精确过滤这两条文本，其他 warning/error 原样显示且用 pipefail 保失败码。
-# 用 awk 子串过滤：只丢弃这两条固定的 ld 搜索路径 warning，其他输出原样保留。
-#
-# 必须用 --build-system native：SwiftPM 6.4 的默认构建引擎（swiftbuild）在 CLT-only 环境下
-# 即使源码未变也会每隔一轮把整个模块判为 dirty，全量重编全部源文件（实测 0.97s 与 5.1s 交替，
-# 8 次采样 972/5100/1074/1073/1076/929/5162/4847 ms），--disable-build-manifest-caching 无效。
-# 换 native 后稳定 0.66s 且不重编；已验证它会正确响应源文件的新增/修改/删除。
-BUILD_SYSTEM  := --build-system native
-BUILD := set -o pipefail; swift build -c release $(BUILD_SYSTEM) 2>&1 | awk 'index($$0, x1)==0 && index($$0, x2)==0' x1="/Library/Developer/CommandLineTools/Developer/Library/Frameworks' not found" x2="/Library/Developer/CommandLineTools/Developer/usr/lib' not found"
-
 all: build
 
-build:
-	@$(BUILD)
+build: $(EXE) $(SELFTEST_EXE)
 
-# 直接跑已构建的二进制，不再经 swift run：swift run 会自己做一次构建判定，
-# 在默认构建系统下又是一次 4s 级全量重编。SRC 门槛保证源码有变更时仍会先构建。
-test: $(EXE) $(SELFTEST_EXE)
-	@set -o pipefail; "$(SELFTEST_EXE)" 2>&1 | awk 'index($$0, x1)==0 && index($$0, x2)==0' x1="/Library/Developer/CommandLineTools/Developer/Library/Frameworks' not found" x2="/Library/Developer/CommandLineTools/Developer/usr/lib' not found"
+# Core 是一个独立模块（App 与自检都 import 它），必须两阶段：
+#   1) 整模块编译成 core.o 并导出 .swiftmodule
+#   2) 把 core.o 静态链接进可执行文件
+# 注意不能写成 -emit-library：那样产物会依赖 dylib，删掉 dylib 就起不来（实测 dyld 报错）。
+$(CORE_OBJ) $(CORE_MODULE): $(CORE_SOURCES)
+	@mkdir -p "$(OBJ_DIR)"
+	@$(SWIFTC) $(SWIFT_FLAGS) -warnings-as-errors -parse-as-library -wmo \
+	  -module-name $(APP_NAME)Core \
+	  -emit-module -emit-module-path "$(CORE_MODULE)" \
+	  -c $(CORE_SOURCES) -o "$(CORE_OBJ)"
 
-# 智能构建门槛：源码未变就完全跳过 swift build，避免任何工具链侧的重复判定开销。
-# 增量有效性由 mtime 保证：任何源文件/Package.swift 更新都会触发构建。
-SRC := $(shell find Sources Tests -type f -name '*.swift') Package.swift
+$(EXE): $(APP_SOURCES) $(CORE_OBJ) $(CORE_MODULE)
+	@mkdir -p "$(BUILD_ROOT)"
+	@$(SWIFTC) $(SWIFT_FLAGS) -warnings-as-errors -framework AppKit \
+	  -I "$(OBJ_DIR)" $(APP_SOURCES) "$(CORE_OBJ)" -o "$(EXE)"
 
-$(EXE) $(SELFTEST_EXE): $(SRC)
-	@$(BUILD)
+# 自检只需要 Core，不链接 AppKit。
+$(SELFTEST_EXE): $(TEST_SOURCES) $(CORE_OBJ) $(CORE_MODULE)
+	@mkdir -p "$(BUILD_ROOT)"
+	@$(SWIFTC) $(SWIFT_FLAGS) -warnings-as-errors \
+	  -I "$(OBJ_DIR)" $(TEST_SOURCES) "$(CORE_OBJ)" -o "$(SELFTEST_EXE)"
+
+test: $(SELFTEST_EXE)
+	@set -o pipefail; "$(SELFTEST_EXE)"
 
 # 构造标准 .app bundle：二进制 + Info.plist + ad-hoc 签名
 #
 # 安装包里的二进制要完整 strip 掉符号：实测 644K -> 353K（-45%）。
-# strip 不会改变 LC_UUID，所以 build/ 下保留的 .dSYM 仍能对应上、崩溃栈仍可符号化
-# （实测 strip 前后 dwarfdump --uuid 一致，且与 .dSYM 的 UUID 相同）。
-# 只 strip 拷贝进 bundle 的那一份，不动 .build 里的原件。
+# strip 不会改变 LC_UUID，所以 build 目录下的 .dSYM 仍能对应上、崩溃栈仍可符号化。
+# 只 strip 拷贝进 bundle 的那一份，不动构建产物本身。
 $(APP_BUNDLE): $(EXE)
 	@test -f "$(EXE)" || { echo "找不到构建产物: $(EXE)" >&2; exit 1; }
 	@rm -rf "$(APP_BUNDLE)"
@@ -122,7 +138,7 @@ uninstall:
 	@rm -rf "$(INSTALL_PATH)" "$(INSTALL_PATH).old" "$(STAGED_INSTALL)"
 	@echo "已卸载"
 
-# clean：删掉整个 SwiftPM 构建缓存（含 .build/out/ 里的真实产物与中间文件）
+# clean：只删构建产物（本目录已经很小，模块缓存不在项目内）
 clean:
 	rm -rf "$(BUILD_ROOT)"
 	@echo "clean: removed $(BUILD_ROOT)"
