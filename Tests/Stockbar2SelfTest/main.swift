@@ -423,6 +423,41 @@ expect(gapCalc.targetIndex(from: 0, dropRow: 0, rowCount: 0) == nil, "空表忽�
 expect(gapCalc.targetIndex(from: 0, dropRow: 3, rowCount: 3) == 2, "拖到最末尾 => 下标 2")
 expect(gapCalc.targetIndex(from: 2, dropRow: 0, rowCount: 3) == 0, "拖到最前 => 下标 0")
 
+
+// 12g. 列布局：名称/代码/价格/涨跌幅 各自左对齐，靠 tab stop 而不是空格凑
+let layout = StockColumnLayout()
+// displayWidth：中文按 2，ASCII 按 1
+expect(StockColumnLayout.displayWidth("茅台") == 4, "中文按 2 宽计算")
+expect(StockColumnLayout.displayWidth("sh600519") == 8, "代码按 1 宽计算")
+expect(StockColumnLayout.displayWidth("贵州茅台") == 8, "四字中文 = 8 宽")
+// 列宽取「最小值」与「本批最宽内容」的较大者
+let shan = layout.widths(for: [["贵州茅台", "sh600519", "1462.10", "-0.86%"]])
+expect(shan[.code] == 8, "代码列宽 = 8")
+expect(shan[.price] == 9, "价格列宽 = 9（1462.10 为 7，取最小 9）")
+let longName = layout.widths(for: [["招商银行股份有限公司", "sh600036", "1.00", "+0.01%"]])
+expect(longName[.name] == 20, "长名字撑开名称列（10 个汉字 = 20）")
+// tab stop：前三列位置，最后一列不需要
+let stops = layout.tabStopOffsets(widths: [.name: 8, .code: 8, .price: 9, .percent: 7])
+expect(stops == [10, 20, 31], "tab stop 累积位置 = [10, 20, 31]，实测 \(stops)")
+// 行内用 tab 分隔，而不是空格
+let line = layout.tabSeparated(fields: ["贵州茅台", "sh600519", "1462.10", "-0.86%"],
+                               widths: [.name: 8, .code: 8, .price: 9, .percent: 7])
+expect(line == "贵州茅台\tsh600519\t1462.10\t-0.86%", "行文本用 tab 分列，不用空格凑")
+expect(!line.contains("  "), "不存在连续空格凑对齐")
+// 字段缺失不应崩溃
+_ = layout.tabSeparated(fields: ["只有名称"], widths: [:])
+expect(layout.tabSeparated(fields: [], widths: [:]) == "\t\t\t", "空字段保持四列结构")
+
+
+// 12h. 涨跌方向判定：平盘必须中性（回归：曾把 +0.00% 判成上涨而染红）
+expect(PriceMovement(changePercent: 2.45) == .up, "上涨 => up")
+expect(PriceMovement(changePercent: -0.86) == .down, "下跌 => down")
+expect(PriceMovement(changePercent: 0) == .flat, "0 涨跌幅 => 平盘")
+expect(PriceMovement(changePercent: 0.0) == .flat, "+0.00% 也是平盘")
+expect(PriceMovement(changePercent: -0.0) == .flat, "-0.00% 也是平盘")
+expect(PriceMovement(changePercent: 0.004) == .up, "极小正值仍是上涨")
+expect(PriceMovement(changePercent: -0.004) == .down, "极小负值仍是下跌")
+
 // 13. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")
 expect(QuoteLimits.requestTimeout == 10, "请求超时 10s")
