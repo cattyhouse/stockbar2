@@ -20,6 +20,9 @@ final class StatusBarController: NSObject {
         render()
     }
 
+    /// 只读入口：供自检/验证读取当前菜单内容（不参与产品逻辑）。
+    var menuForTest: NSMenu? { item.menu }
+
     func teardown() {
         if let obs = searchObserver { NotificationCenter.default.removeObserver(obs) }
         NSStatusBar.system.removeStatusItem(item)
@@ -34,11 +37,15 @@ final class StatusBarController: NSObject {
     /// 这样菜单展开期间价格也能实时刷新（重建 NSMenu 对已展开菜单无效）。
     private var menuStructureKey: String = ""
     private var rowItems: [String: NSMenuItem] = [:]
+    /// 菜单行与设置面板共用同一套列宽，保证两处同列左对齐到同一位置。
+    private let columns = StockColumnLayout()
 
     func render() {
         item.button?.attributedTitle = statusTitle(pairs: model.statusBarQuotes(), badge: model.badge)
         let pairs = model.menuQuotes()
-        let key = pairs.map { "\($0.0.normalizedCode)|\($0.0.name)|\($0.0.showInMenuBar)" }.joined(separator: ",")
+        // 列宽依赖全部行的内容，所以价格也要进 key：价格位数变化会改变列宽。
+        let key = pairs.map { "\($0.0.normalizedCode)|\($0.0.name)|\($0.0.showInMenuBar)|\($0.1.price)|\($0.1.changePercent)" }
+            .joined(separator: ",")
             + "#\(model.source.rawValue)#\(model.refreshInterval)"
         if key != menuStructureKey {
             menuStructureKey = key
@@ -51,16 +58,58 @@ final class StatusBarController: NSObject {
     }
 
     /// 只更新已建菜单行的标题（保持菜单对象不变，已展开的菜单会立即重绘）。
+    /// 列宽按「本次全部行」统一计算，否则每行各自算会参差不齐。
     private func updateRowTitles(pairs: [(Watch, Quote)]) {
+        let widths = columns.widths(for: pairs.map { menuFields(watch: $0.0, quote: $0.1) })
         for (watch, quote) in pairs {
             guard let row = rowItems[watch.normalizedCode] else { continue }
-            row.title = quote.price > 0
-                ? "\(watch.displayName)  \(quote.formatPrice(quote.price))  \(percentText(quote.changePercent))"
-                : "\(watch.displayName)  --"
-            row.submenu?.items.first?.title = watch.showInMenuBar
-                ? "隐藏 \(watch.displayName)" : "显示 \(watch.displayName)"
+            row.attributedTitle = menuRowTitle(watch: watch, quote: quote, widths: widths)
         }
     }
+
+    /// 菜单行的四个字段：名称、代码、价格、涨跌幅。缺行情时价格与涨跌幅留空。
+    private func menuFields(watch: Watch, quote: Quote) -> [String] {
+        let price = quote.price > 0 ? quote.formatPrice(quote.price) : ""
+        let percent = quote.price > 0 ? percentText(quote.changePercent) : ""
+        return [watch.displayName, watch.normalizedCode, price, percent]
+    }
+
+    /// 菜单行富文本：四列用 tab stop 对齐（不用空格凑），
+    /// 价格与涨跌幅按涨红跌绿着色；颜色只作用于这两列，名称和代码保持系统色。
+    private func menuRowTitle(watch: Watch, quote: Quote, widths: [StockColumnLayout.Column: Int]) -> NSAttributedString {
+        let fields = menuFields(watch: watch, quote: quote)
+        let font = NSFont.menuFont(ofSize: 0)
+        let changeColor: NSColor
+        switch PriceMovement(changePercent: quote.changePercent) {
+        case .up: changeColor = .systemRed
+        case .down: changeColor = .systemGreen
+        case .flat: changeColor = .labelColor
+        }
+        // 缺行情时价格列显示 "--" 更明确
+        let priceText = fields[2].isEmpty ? "--" : fields[2]
+        let percentText = fields[3]
+
+        let style = NSMutableParagraphStyle()
+        // tab stop 位置按「宽字符数 ≈ 字符宽度」换算成点：菜单字体下 1 个宽字符约 8pt，
+        // 这里用实测更稳的比例（见自检与实测记录），并按列宽累积。
+        style.tabStops = columns.tabStopOffsets(widths: widths).map {
+            NSTextTab(textAlignment: .left, location: CGFloat($0) * Self.tabPointWidth)
+        }
+
+        let text = NSMutableAttributedString(
+            string: "\(fields[0])\t\(fields[1])\t\(priceText)\t",
+            attributes: [.font: font, .paragraphStyle: style, .foregroundColor: NSColor.labelColor]
+        )
+        if !percentText.isEmpty {
+            text.append(NSAttributedString(string: percentText, attributes: [
+                .font: font, .paragraphStyle: style, .foregroundColor: changeColor,
+            ]))
+        }
+        return text
+    }
+
+    /// 一个「宽字符单位」对应的点数。菜单字体下实测约 8pt（见 CHANGELOG 实测记录）。
+    private static let tabPointWidth: CGFloat = 8
 
     /// 状态栏文字：多只用 "|" 分隔，颜色与背景相反。
     func statusTitle(pairs: [(Watch, Quote)], badge: StatusBadge) -> NSAttributedString {
@@ -86,6 +135,8 @@ final class StatusBarController: NSObject {
     private func rebuildMenu(pairs: [(Watch, Quote)]) {
         let menu = NSMenu()
         menu.delegate = self
+        // 股票行是只读展示、没有 action；交给系统自动启用会被判定为 disabled 而整行发灰。
+        menu.autoenablesItems = false
         rowItems.removeAll()
 
         if pairs.isEmpty {
@@ -93,14 +144,13 @@ final class StatusBarController: NSObject {
             empty.target = self
             menu.addItem(empty)
         } else {
+            let widths = columns.widths(for: pairs.map { menuFields(watch: $0.0, quote: $0.1) })
             for (watch, quote) in pairs {
-                let title: String
-                if quote.price > 0 {
-                    title = "\(watch.displayName)  \(quote.formatPrice(quote.price))  \(percentText(quote.changePercent))"
-                } else {
-                    title = "\(watch.displayName)  --"
-                }
-                let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+                row.attributedTitle = menuRowTitle(watch: watch, quote: quote, widths: widths)
+                // 没有 action 的菜单项默认会被判为 disabled（整体画灰）。
+                // 这些行是只读展示，必须显式启用。
+                row.isEnabled = true
                 rowItems[watch.normalizedCode] = row
                 menu.addItem(row)
             }

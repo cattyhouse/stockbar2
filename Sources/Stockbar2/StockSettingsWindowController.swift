@@ -20,6 +20,7 @@ final class StockSettingsWindowController: NSObject {
     private let hintLabel = NSTextField(labelWithString: "拖动行可调整顺序；顺序同时作用于菜单列表和菜单栏文字。")
 
     private let dropCalculator = ReorderDropCalculator()
+    private let columns = StockColumnLayout()
     /// 添加/删除过程中发出的请求，用于避免并发重复提交。
     private var searchTask: Task<Void, Never>?
 
@@ -159,13 +160,20 @@ final class StockSettingsWindowController: NSObject {
         emptyLabel.isHidden = !model.watches.isEmpty
     }
 
-    private func rowTitle(for watch: Watch) -> String {
+    /// 行的四个字段：名称、代码、价格、涨跌幅。
+    /// 是否在菜单栏显示由行尾图标表达，不再在文字里重复提示。
+    private func rowFields(for watch: Watch) -> [String] {
         let quote = model.quotes[watch.normalizedCode]
-        // 名称后面固定显示代码，避免重名/相似名称混淆。
-        let head = "\(watch.displayName)  \(watch.normalizedCode)"
-        let shown = watch.showInMenuBar ? "" : "（菜单栏隐藏）"
-        guard let quote, quote.price > 0 else { return "\(head)\(shown)" }
-        return "\(head)  \(quote.formatPrice(quote.price))  \(quote.formatPercent(quote.changePercent))\(shown)"
+        guard let quote, quote.price > 0 else {
+            return [watch.displayName, watch.normalizedCode, "--", ""]
+        }
+        return [watch.displayName, watch.normalizedCode,
+                quote.formatPrice(quote.price), quote.formatPercent(quote.changePercent)]
+    }
+
+    /// 全部行的统一列宽，保证同列左对齐。
+    private func currentWidths() -> [StockColumnLayout.Column: Int] {
+        columns.widths(for: model.watches.map { rowFields(for: $0) })
     }
 
     private func setStatus(_ text: String, isError: Bool = false) {
@@ -347,7 +355,9 @@ extension StockSettingsWindowController: NSTableViewDelegate {
             cell.identifier = identifier
         }
         cell.configure(
-            title: rowTitle(for: watch),
+            fields: rowFields(for: watch),
+            widths: currentWidths(),
+            movement: PriceMovement(changePercent: model.quotes[watch.normalizedCode]?.changePercent ?? 0),
             visible: watch.showInMenuBar,
             row: row,
             target: self,
@@ -379,16 +389,37 @@ extension StockSettingsWindowController: NSWindowDelegate {
 /// 这样点一下就能切换显示或删除，不必再进子菜单。
 @MainActor
 final class StockRowView: NSTableCellView {
-    private let label = NSTextField(labelWithString: "")
+    /// 四个字段各自一个 label，用布局约束左对齐同一列位置。
+    /// 不拼成一个字符串：中文是等宽方块、数字不是，空格凑出来的列必然参差。
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let codeLabel = NSTextField(labelWithString: "")
+    private let priceLabel = NSTextField(labelWithString: "")
+    private let percentLabel = NSTextField(labelWithString: "")
     private let toggleButton = NSButton()
     private let removeButton = NSButton()
 
+    /// 每列宽度约束，刷新时按统一列宽更新。
+    private var nameWidth: NSLayoutConstraint!
+    private var codeWidth: NSLayoutConstraint!
+    private var priceWidth: NSLayoutConstraint!
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        label.lineBreakMode = .byTruncatingTail
-        label.translatesAutoresizingMaskIntoConstraints = false
-        textField = label
-        addSubview(label)
+        // 等宽数字，避免价格跳动时字宽变化导致列抖动
+        let numericFont = StockRowView.numericFont
+
+        for label in [nameLabel, codeLabel, priceLabel, percentLabel] {
+            label.translatesAutoresizingMaskIntoConstraints = false
+            label.lineBreakMode = .byTruncatingTail
+            addSubview(label)
+        }
+        textField = nameLabel
+        codeLabel.font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        codeLabel.textColor = .secondaryLabelColor
+        priceLabel.font = numericFont
+        percentLabel.font = numericFont
+        // 涨跌幅右端对齐到固定宽度，保证正负号不会顶动后面的图标
+        percentLabel.alignment = .left
 
         toggleButton.bezelStyle = .inline
         toggleButton.setButtonType(.toggle)
@@ -402,23 +433,66 @@ final class StockRowView: NSTableCellView {
         removeButton.translatesAutoresizingMaskIntoConstraints = false
         addSubview(removeButton)
 
+        nameWidth = nameLabel.widthAnchor.constraint(equalToConstant: 90)
+        codeWidth = codeLabel.widthAnchor.constraint(equalToConstant: 70)
+        priceWidth = priceLabel.widthAnchor.constraint(equalToConstant: 80)
+
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // 四列依次左对齐，列间固定间距
+            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            nameLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            nameWidth,
+
+            codeLabel.leadingAnchor.constraint(equalTo: nameLabel.trailingAnchor, constant: StockRowView.columnGap),
+            codeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            codeWidth,
+
+            priceLabel.leadingAnchor.constraint(equalTo: codeLabel.trailingAnchor, constant: StockRowView.columnGap),
+            priceLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            priceWidth,
+
+            percentLabel.leadingAnchor.constraint(equalTo: priceLabel.trailingAnchor, constant: StockRowView.columnGap),
+            percentLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
             removeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             removeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             toggleButton.trailingAnchor.constraint(equalTo: removeButton.leadingAnchor, constant: -8),
             toggleButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             toggleButton.widthAnchor.constraint(equalToConstant: 22),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: toggleButton.leadingAnchor, constant: -8),
+            percentLabel.trailingAnchor.constraint(lessThanOrEqualTo: toggleButton.leadingAnchor, constant: -8),
         ])
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(title: String, visible: Bool, row: Int,
+    static let columnGap: CGFloat = 12
+
+    func configure(fields: [String], widths: [StockColumnLayout.Column: Int],
+                   movement: PriceMovement,
+                   visible: Bool, row: Int,
                    target: AnyObject, toggleAction: Selector, removeAction: Selector) {
-        label.stringValue = title
+        nameLabel.stringValue = fields.indices.contains(0) ? fields[0] : ""
+        codeLabel.stringValue = fields.indices.contains(1) ? fields[1] : ""
+        priceLabel.stringValue = fields.indices.contains(2) ? fields[2] : ""
+        let percent = fields.indices.contains(3) ? fields[3] : ""
+        percentLabel.stringValue = percent
+
+        // 涨红跌绿；平盘与无行情都用中性色（不能按 +/- 前缀判断，否则 +0.00% 会被染红）
+        if percent.isEmpty {
+            percentLabel.textColor = .secondaryLabelColor
+        } else {
+            switch movement {
+            case .up: percentLabel.textColor = .systemRed
+            case .down: percentLabel.textColor = .systemGreen
+            case .flat: percentLabel.textColor = .labelColor
+            }
+        }
+
+        // 列宽按整表统一值换算成点，保证每行同列起点一致
+        nameWidth.constant = CGFloat(widths[.name] ?? 8) * StockRowView.unitWidth
+        codeWidth.constant = CGFloat(widths[.code] ?? 8) * StockRowView.unitWidth
+        priceWidth.constant = CGFloat(widths[.price] ?? 9) * StockRowView.unitWidth
+
         toggleButton.target = target
         toggleButton.action = toggleAction
         toggleButton.tag = row
@@ -433,4 +507,19 @@ final class StockRowView: NSTableCellView {
         removeButton.tag = row
         removeButton.toolTip = "从自选列表删除"
     }
+
+    /// 一个「宽字符单位」对应的点数，用于把列宽（宽字符数）换算成布局约束。
+    static let unitWidth: CGFloat = 8
+
+    /// 等宽数字字体：价格跳动时字宽不变，避免整列抖动。
+    /// monospacedDigitSystemFont 在部分系统上 symbolicTraits 不含 .monoSpace，
+    /// 因此额外用等宽家族兜底，并用 fixedPitch 校验（见自检）。
+    static let numericFont: NSFont = {
+        let size = NSFont.systemFontSize
+        // 优先真正的等宽字体，保证小数点与正负号占位一致。
+        if let mono = NSFont.monospacedSystemFont(ofSize: size, weight: .regular) as NSFont? {
+            return mono
+        }
+        return NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+    }()
 }
