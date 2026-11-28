@@ -17,6 +17,7 @@
 | 行情接口手动选择 | `QuoteSource` 枚举（腾讯/新浪），菜单子菜单切换，保存到 `settings.json`，不自动切换 |
 | 增删自选 | 菜单「添加股票…」；每只股票行的子菜单「删除」，立即持久化 |
 | 股票设置面板 | 菜单「股票设置…」打开 `NSPanel` + `NSTableView`：顶部输入框添加、行尾眼睛切换显示、行尾删除、拖动重排；全部立即落盘 |
+| 列对齐与着色 | `StockColumnLayout` 统一算列宽（名称/代码/价格/涨跌幅），菜单用 tab stop、面板用四列 label，均左对齐不靠空格；涨跌色由 `PriceMovement` 判定，平盘中性 |
 | 一键安装+开机启动 | Makefile：`make install` 打包 .app + ad-hoc 签名 + LaunchAgent + 启动 |
 
 ## 架构
