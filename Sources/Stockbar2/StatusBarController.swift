@@ -6,6 +6,8 @@ final class StatusBarController: NSObject {
     private let item: NSStatusItem
     private let model: AppModel
     private var searchObserver: NSObjectProtocol?
+    /// 强引用持有，否则窗口控制器会被释放、面板消失。
+    private var reorderWindow: ReorderWindowController?
 
     init(model: AppModel) {
         self.model = model
@@ -44,6 +46,8 @@ final class StatusBarController: NSObject {
         } else {
             updateRowTitles(pairs: pairs)
         }
+        // 面板可能和菜单同时开着（floating），增删股票后要让它的列表同步。
+        reorderWindow?.refresh()
     }
 
     /// 只更新已建菜单行的标题（保持菜单对象不变，已展开的菜单会立即重绘）。
@@ -112,6 +116,9 @@ final class StatusBarController: NSObject {
                 menu.addItem(row)
             }
             menu.addItem(NSMenuItem.separator())
+            let reorder = NSMenuItem(title: "调整顺序…", action: #selector(reorderStocks), keyEquivalent: "")
+            reorder.target = self
+            menu.addItem(reorder)
             let refresh = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
             refresh.target = self
             menu.addItem(refresh)
@@ -160,6 +167,11 @@ final class StatusBarController: NSObject {
 
     private func percentText(_ value: Double) -> String {
         String(format: "%+.2f%%", value)
+    }
+
+    @objc private func reorderStocks() {
+        if reorderWindow == nil { reorderWindow = ReorderWindowController(model: model) }
+        reorderWindow?.show()
     }
 
     @objc private func refreshNow() {
