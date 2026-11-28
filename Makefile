@@ -7,11 +7,12 @@
 # 代价：SwiftPM 的文件级增量编译没有了，改任何源文件都要整模块重编（实测约 1.8s）。
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
-VERSION       := 0.11.0
+VERSION       := 0.11.1
 
 SWIFTC        := $(shell xcrun --find swiftc)
 SDK           := $(shell xcrun --sdk macosx --show-sdk-path)
-TARGET        := $(shell uname -m)-apple-macosx12.0
+DEPLOY_MIN    := 12.0
+TARGET        := $(shell uname -m)-apple-macosx$(DEPLOY_MIN)
 
 BUILD_ROOT    := $(CURDIR)/.build
 OBJ_DIR       := $(BUILD_ROOT)/obj
@@ -35,11 +36,21 @@ TEST_SOURCES  := $(wildcard Tests/$(APP_NAME)SelfTest/*.swift)
 # -wmo：Swift 必须整模块一起编译才能跨文件解析类型，逐文件 -c 会报 cannot find type。
 SWIFT_FLAGS   := -swift-version 5 -O -sdk "$(SDK)" -target $(TARGET)
 
+# 链接时必须显式给出 SDK 版本（LC_BUILD_VERSION.sdk）。
+# 否则 ld 会把 -target 里的部署版本（12.0）当作 SDK 版本写进产物，
+# 系统据此认为 App 面向旧 SDK 构建，从而套用旧的窗口渲染路径：
+# 标题栏 28pt（而非 32）、交通灯按钮约束 12（而非 14）、圆角异常放大。
+# 这个差异无法通过任何 AppKit API 观测（API 报告的都是逻辑值），只有读 Mach-O 才看得到。
+SDK_VERSION   := $(shell xcrun --sdk macosx --show-sdk-version)
+PLATFORM_ARGS := -Xlinker -platform_version -Xlinker macos -Xlinker $(DEPLOY_MIN) -Xlinker $(SDK_VERSION)
+
 .PHONY: all build test install uninstall clean distclean
 
 all: build
 
-build: $(EXE) $(SELFTEST_EXE)
+# build 只构建 App；自检二进制交给 `make test` 按需构建，
+# 这样日常 make build / make install 不必为自检多付约 1.8s 的编译+链接。
+build: $(EXE)
 
 # Core 是一个独立模块（App 与自检都 import 它），必须两阶段：
 #   1) 整模块编译成 core.o 并导出 .swiftmodule
@@ -54,13 +65,13 @@ $(CORE_OBJ) $(CORE_MODULE): $(CORE_SOURCES)
 
 $(EXE): $(APP_SOURCES) $(CORE_OBJ) $(CORE_MODULE)
 	@mkdir -p "$(BUILD_ROOT)"
-	@$(SWIFTC) $(SWIFT_FLAGS) -warnings-as-errors -framework AppKit \
+	@$(SWIFTC) $(SWIFT_FLAGS) -warnings-as-errors -framework AppKit $(PLATFORM_ARGS) \
 	  -I "$(OBJ_DIR)" $(APP_SOURCES) "$(CORE_OBJ)" -o "$(EXE)"
 
 # 自检只需要 Core，不链接 AppKit。
 $(SELFTEST_EXE): $(TEST_SOURCES) $(CORE_OBJ) $(CORE_MODULE)
 	@mkdir -p "$(BUILD_ROOT)"
-	@$(SWIFTC) $(SWIFT_FLAGS) -warnings-as-errors \
+	@$(SWIFTC) $(SWIFT_FLAGS) -warnings-as-errors $(PLATFORM_ARGS) \
 	  -I "$(OBJ_DIR)" $(TEST_SOURCES) "$(CORE_OBJ)" -o "$(SELFTEST_EXE)"
 
 test: $(SELFTEST_EXE)
