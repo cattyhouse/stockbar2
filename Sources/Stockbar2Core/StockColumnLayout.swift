@@ -42,14 +42,18 @@ public struct StockColumnLayout: Sendable {
 
     /// 每列内容的最大实测宽度 → 每列应占的宽度（内容宽 + 间隔）。
     ///
+    /// 间隔必须严格大于 0：tab stop 若落在当前光标位置之前会被自动推后（实测偏移 1.6pt，
+    /// 整个后续列跟着错位），所以列宽一定要比内容宽出可见的距离。
+    ///
     /// - Parameter contentWidths: 每列在当前所有行里的最大实测文本宽度。
     /// - Returns: 每列的占位宽度（点）。
     public func columnWidths(contentWidths: [Column: CGFloat]) -> [Column: CGFloat] {
         var result: [Column: CGFloat] = [:]
+        let safeGap = max(gap, 1)
         for column in Column.allCases {
             let content = contentWidths[column] ?? 0
             // 内容为空的列（例如没有行情时留空的涨跌幅）不额外留间隔，避免尾部空白。
-            result[column] = content > 0 ? content + gap : 0
+            result[column] = content > 0 ? content + safeGap : 0
         }
         return result
     }

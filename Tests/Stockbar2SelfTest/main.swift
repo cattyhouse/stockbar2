@@ -467,6 +467,9 @@ expect(tightWidths[.code] == 69, "gap=6 时代码列宽 = 69（间隔可缩小�
 expect(tightWidths[.code]! < widths[.code]!, "更小的 gap 得到更窄的列")
 // 默认 gap 必须是收紧过的值：回归，避免又回到 10pt 把菜单撑宽
 expect(StockColumnLayout().gap == 6, "默认列间隔为 6pt")
+// 列宽必须严格大于内容宽：tab stop 落在光标之前会被系统推后，整行后续列右移
+let zeroGap = StockColumnLayout(gap: 0).columnWidths(contentWidths: [.name: 52])
+expect(zeroGap[.name]! > 52, "gap=0 时列宽仍须大于内容宽（否则 tab stop 被推后）")
 // 行尾（涨跌幅）之后不应再有 tab stop：多放一个会把 NSMenuItem 最小行宽推过去，
 // 实测菜单从 288pt 涨到 353pt。
 let rowOffsets = layout.columnOffsets(widths: widths)

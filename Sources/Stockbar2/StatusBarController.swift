@@ -71,10 +71,15 @@ final class StatusBarController: NSObject {
     /// 实测而不是估算：估算会把列推得太远，导致菜单过宽且右侧空白过多。
     private func menuColumnWidths(pairs: [(Watch, Quote)]) -> [StockColumnLayout.Column: CGFloat] {
         let rows = pairs.map { menuFields(watch: $0.0, quote: $0.1) }
-        let content = StockRowMetrics.contentWidths(
+        var content = StockRowMetrics.contentWidths(
             rows: rows,
             fonts: StockRowMetrics.uniformFonts(NSFont.menuFont(ofSize: 0))
         )
+        // 向上取整到 0.5pt：字体测量有小幅抖动，列宽若刚好等于内容宽，
+        // tab stop 会落到光标之前而被系统推后，导致列整体右移（实测错位 1.6pt）。
+        for (key, value) in content {
+            content[key] = (value * 2).rounded(.up) / 2
+        }
         return columns.columnWidths(contentWidths: content)
     }
 
@@ -98,27 +103,30 @@ final class StatusBarController: NSObject {
 
         let style = NSMutableParagraphStyle()
         // tab 位置来自实测列宽（点），不做"每个字符多少点"的估算。
-        // 只在前三列之后放 tab stop；涨跌幅列是行尾，不需要 tab，
-        // 多放一个 tab stop 会把 NSMenuItem 的最小行宽推到该位置，菜单反而变宽。
+        //
+        // tab stop 数量必须与文本里的 tab 数量一致：文本有 3 个 \t（四列），
+        // 少给一个 stop 会让最后一列无处可停而折到第二行（实测）。
+        // 用 3 个 stop，涨跌幅列紧跟价格列之后自然接排。
         let offsets = columns.columnOffsets(widths: widths)
-        style.tabStops = [offsets[1], offsets[2]].map {
+        style.tabStops = [offsets[1], offsets[2], offsets[3]].map {
             NSTextTab(textAlignment: .left, location: $0, options: [:])
         }
 
-        // 名称、代码保持系统色；价格与涨跌幅着色。
+        // kern = 0：关掉中文与数字之间的自动字距调整。
+        // 不加的话「沪深300」这类"中文紧邻数字"的名称会被 CoreText 撑宽（实测 1.63pt），
+        // tab stop 落到光标之前，系统把它推后，该行后面所有列整体右移。
+        let base: [NSAttributedString.Key: Any] = [
+            .font: font, .paragraphStyle: style, .kern: 0,
+        ]
         let text = NSMutableAttributedString(
             string: "\(fields[0])\t\(fields[1])\t",
-            attributes: [.font: font, .paragraphStyle: style, .foregroundColor: NSColor.labelColor]
+            attributes: base.merging([.foregroundColor: NSColor.labelColor]) { _, new in new }
         )
         // 缺行情（价格为 "--"）时不上涨跌色，避免把"--"染成红/绿造成误读。
         let priceColor: NSColor = fields[2].isEmpty ? .secondaryLabelColor : changeColor
-        text.append(NSAttributedString(string: priceText + "\t", attributes: [
-            .font: font, .paragraphStyle: style, .foregroundColor: priceColor,
-        ]))
+        text.append(NSAttributedString(string: priceText + "\t", attributes: base.merging([.foregroundColor: priceColor]) { _, new in new }))
         if !percentText.isEmpty {
-            text.append(NSAttributedString(string: percentText, attributes: [
-                .font: font, .paragraphStyle: style, .foregroundColor: changeColor,
-            ]))
+            text.append(NSAttributedString(string: percentText, attributes: base.merging([.foregroundColor: changeColor]) { _, new in new }))
         }
         return text
     }
