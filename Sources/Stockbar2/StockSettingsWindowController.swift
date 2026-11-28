@@ -10,7 +10,7 @@ import Stockbar2Core
 @MainActor
 final class StockSettingsWindowController: NSObject {
     private let model: AppModel
-    private let panel: NSPanel
+    private let panel: NSWindow
     private let tableView = NSTableView()
     private let scrollView = NSScrollView()
     private let emptyLabel = NSTextField(labelWithString: "还没有自选股，在上方输入代码或名称添加。")
@@ -33,25 +33,33 @@ final class StockSettingsWindowController: NSObject {
 
     init(model: AppModel) {
         self.model = model
-        panel = NSPanel(
+        // 用标准 NSWindow 而不是 NSPanel：NSPanel 的 .utilityWindow 样式会把标题栏压到 24pt、
+        // 交通灯按钮缩到 10x10；即使是标准样式的 NSPanel，实测也与普通窗口同为 14x14，
+        // 但用 NSWindow 语义更直接（这是一个普通设置窗口，不需要面板的浮动/失效隐藏行为）。
+        panel = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 500),
-            styleMask: [.titled, .closable, .resizable, .utilityWindow],
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
         super.init()
         panel.title = "股票设置"
         panel.isReleasedWhenClosed = false
-        panel.hidesOnDeactivate = false
         panel.delegate = self
-        panel.level = .floating
+        // 不要设 level = .floating：那会让窗口永远压在其他 App 之上、切到后台也退不下去。
+        // 保持默认 .normal，与其他 App 的窗口同等对待。
+        //
+        // collectionBehavior 必须含 .managed：LSUIElement（无 Dock 图标）的 App 创建的窗口
+        // 默认 behavior = 0，不会被 WindowServer 纳入常规窗口列表，
+        // 于是「显示所有窗口（Mission Control）」里看不到它。
+        panel.collectionBehavior = [.managed, .participatesInCycle, .fullScreenAuxiliary]
         buildContent()
     }
 
     func show() {
         reloadData()
         panel.center()
-        // LSUIElement 应用没有 Dock 图标，必须激活自己，否则面板出现在其他 App 之后。
+        // LSUIElement 应用没有 Dock 图标，必须先激活自己，否则窗口不会真的拿到焦点。
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(inputField)
@@ -525,7 +533,10 @@ final class StockRowView: NSTableCellView {
             removeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             toggleButton.trailingAnchor.constraint(equalTo: removeButton.leadingAnchor, constant: -8),
             toggleButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            toggleButton.widthAnchor.constraint(equalToConstant: 22),
+            // 宽高都要给：只给宽度时 inline 按钮只有 12pt 高，图标会被压扁/裁切，
+            // 视觉上就是"图标特别小"（实测 frame 22x12，而符号本身是 21x13）。
+            toggleButton.widthAnchor.constraint(equalToConstant: 24),
+            toggleButton.heightAnchor.constraint(equalToConstant: 22),
             percentLabel.trailingAnchor.constraint(lessThanOrEqualTo: toggleButton.leadingAnchor, constant: -8),
         ])
     }
@@ -568,15 +579,25 @@ final class StockRowView: NSTableCellView {
         toggleButton.action = toggleAction
         toggleButton.tag = row
         toggleButton.state = visible ? .on : .off
-        toggleButton.toolTip = visible ? "在菜单栏显示（点击隐藏）" : "在菜单栏隐藏（点击显示）"
-        toggleButton.image = NSImage(
-            systemSymbolName: visible ? "eye" : "eye.slash",
-            accessibilityDescription: toggleButton.toolTip
-        )
+        let hint = visible ? "在菜单栏显示（点击隐藏）" : "在菜单栏隐藏（点击显示）"
+        toggleButton.toolTip = hint
+        toggleButton.image = StockRowView.eyeSymbol(visible: visible, description: hint)
         removeButton.target = target
         removeButton.action = removeAction
         removeButton.tag = row
         removeButton.toolTip = "从自选列表删除"
+    }
+
+    /// 行内图标的符号尺寸。系统默认是文字尺寸（约 13pt），放在 30pt 行高里显得很小，
+    /// 这里统一放大到 15pt，并与按钮 24x22 的可用区域匹配。
+    static func eyeSymbol(visible: Bool, description: String) -> NSImage? {
+        let name = visible ? "eye" : "eye.slash"
+        guard let base = NSImage(systemSymbolName: name, accessibilityDescription: description) else { return nil }
+        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        // 两态的笔画粗细保持一致，避免切换时视觉重量跳变
+        let configured = base.withSymbolConfiguration(config) ?? base
+        configured.isTemplate = true
+        return configured
     }
 
     /// 每列使用的字体：名称用系统字体、代码用等宽小字、数值用等宽字体。
