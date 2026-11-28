@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v0.10.2 (2026-11-28)
+
+- 安装包瘦身：`make install` 时对拷贝进 bundle 的二进制执行 `strip`
+  - 实测 644K → 353K（-45%），`/Applications/Stockbar2.app` 636K → 352K
+  - `strip` 不改变 `LC_UUID`，`.build` 里保留的 `.dSYM` 仍可对应，崩溃栈仍能符号化（实测 strip 前后 dwarfdump UUID 一致）
+  - 只 strip bundle 里那一份，`.build/` 原件保持未 strip，便于本地调试
+- 说明：`.build/` 里 209M 中 198M 是 Swift 的 `ModuleCache`（AppKit/Foundation 等系统框架的预编译模块 `.pcm`），
+  与代码规模无关；删掉会导致下次编译慢约 37 秒，故不做自动清理
+
 ## v0.10.1 (2026-11-28)
 
 - 修复「股票设置」面板里股票名称全部变成省略号（「药明康德」→「药明康…」）

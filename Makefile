@@ -1,7 +1,7 @@
 # Stockbar2 — 仅用 Command Line Tools 构建/安装，不需要 Xcode。
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
-VERSION       := 0.10.1
+VERSION       := 0.10.2
 BUILD_ROOT    := $(CURDIR)/.build
 # 用 .build/release 而不是写死某个构建系统的内部布局：它是 SwiftPM 自己维护的稳定
 # 符号链接（native 指向 arm64-apple-macosx/release，swiftbuild 指向 out/Products/Release），
@@ -50,11 +50,17 @@ $(EXE) $(SELFTEST_EXE): $(SRC)
 	@$(BUILD)
 
 # 构造标准 .app bundle：二进制 + Info.plist + ad-hoc 签名
+#
+# 安装包里的二进制要完整 strip 掉符号：实测 644K -> 353K（-45%）。
+# strip 不会改变 LC_UUID，所以 build/ 下保留的 .dSYM 仍能对应上、崩溃栈仍可符号化
+# （实测 strip 前后 dwarfdump --uuid 一致，且与 .dSYM 的 UUID 相同）。
+# 只 strip 拷贝进 bundle 的那一份，不动 .build 里的原件。
 $(APP_BUNDLE): $(EXE)
 	@test -f "$(EXE)" || { echo "找不到构建产物: $(EXE)" >&2; exit 1; }
 	@rm -rf "$(APP_BUNDLE)"
 	@mkdir -p "$(APP_BUNDLE)/Contents/MacOS"
 	@cp "$(EXE)" "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
+	@strip "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
 	@printf '%s\n' \
 	  '<?xml version="1.0" encoding="UTF-8"?>' \
 	  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \

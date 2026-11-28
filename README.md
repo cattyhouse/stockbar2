@@ -23,7 +23,7 @@ make install      # 安装到 /Applications + 注册开机启动 + 立即运行
 
 ```bash
 make uninstall    # 停止服务、删除 LaunchAgent 和 /Applications/Stockbar2.app
-make clean        # 删除 .build/ 构建缓存（约 130 MB）
+make clean        # 删除 .build/ 构建缓存（约 209 MB，其中 198 MB 是系统框架的模块缓存）
 make distclean    # clean + 删除 ~/.config/stockbar2（自选、设置、缓存，不可恢复）
 ```
 
