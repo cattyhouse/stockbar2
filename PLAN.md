@@ -16,6 +16,7 @@
 | 自动刷新间隔可设置 | 菜单「自动刷新」选 3/5/10/30/60 秒（默认 10，最小 3）；3 秒来自实测行情更新时间戳；`SettingsStore` 白名单校验 + 持久化；AppDelegate 按间隔重建定时器 |
 | 行情接口手动选择 | `QuoteSource` 枚举（腾讯/新浪），菜单子菜单切换，保存到 `settings.json`，不自动切换 |
 | 增删自选 | 菜单「添加股票…」；每只股票行的子菜单「删除」，立即持久化 |
+| 拖动调整顺序 | 菜单「调整顺序…」打开 `NSPanel` + `NSTableView`，原生拖动重排，拖动即保存到 stocks.json；菜单列表与菜单栏文字顺序同步生效 |
 | 一键安装+开机启动 | Makefile：`make install` 打包 .app + ad-hoc 签名 + LaunchAgent + 启动 |
 
 ## 架构
@@ -32,6 +33,7 @@ Sources/
     AppModel.swift         # 状态、增删、数据源切换、刷新调度
   Stockbar2/               # AppKit 外壳
     StatusBarController.swift  # NSStatusItem + NSMenu + 添加/删除交互
+    ReorderWindowController.swift # 「调整顺序…」面板：NSTableView 拖动重排
     main.swift             # AppDelegate + 10 秒刷新定时器（内部闸门二次校验）
 Tests/Stockbar2SelfTest/   # 无 XCTest 依赖的自检 executable
 ```
@@ -47,10 +49,18 @@ Tests/Stockbar2SelfTest/   # 无 XCTest 依赖的自检 executable
 - 搜索：腾讯 smartbox `https://proxy.finance.qq.com/ifzqgtimg/appstock/smartbox/search/get`
 - 仅交易时段发请求；非交易时段用本地缓存展示并标 ⚠
 
+## 为什么拖动排序用独立面板，而不是直接在下拉菜单里拖
+`NSMenu` 不支持行重排；只有给菜单项设置自定义 `view` 时，且仅在「非粘滞」菜单跟踪（按住鼠标不放）期间，该 view 才会收到 `mouseDragged:`（Apple 归档文档《Views in Menu Items》）。状态栏菜单是粘滞的（松手后仍展开），在其中拖行没有可靠 API 支持。因此保留现有菜单与全部交互不动，另开一个小面板做拖动排序。
+
+## 顺序语义
+自选顺序的唯一真相是 `stocks.json` 的数组顺序。`AppModel.move(from:to:)` 只移动数组元素并立即持久化，`menuQuotes()`/`statusBarQuotes()` 都按该顺序输出，所以菜单列表与菜单栏文字天然一致。
+
 ## 验证清单
 - [x] `swift build -c release` 成功
 - [x] `Stockbar2SelfTest` 全部 PASS
 - [x] 交易时段启动 App，状态栏渲染，缓存写入真实行情
 - [x] `make install` 成功：App 装入 `/Applications`，LaunchAgent state=running，缓存写入真实行情
 - [x] 手动切换数据源（设置持久化）、增删自选（删除持久化）均通过自检
+- [x] 拖动排序：自检覆盖 move 语义（上移/下移/首尾/越界/持久化）与菜单栏顺序联动
+- [x] 实测「调整顺序…」面板可拖动重排，重排后菜单与菜单栏顺序同步
 - [x] 清理临时进程与测试配置

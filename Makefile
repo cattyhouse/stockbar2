@@ -1,7 +1,7 @@
 # Stockbar2 — 仅用 Command Line Tools 构建/安装，不需要 Xcode。
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
-VERSION       := 0.1.0
+VERSION       := 0.8.0
 BUILD_ROOT    := $(CURDIR)/.build
 # 静态产物路径：新 SwiftPM 构建系统固定为 .build/out/Products/Release。
 # 不用 $(shell swift build --show-bin-path)：那会让每次 make（含 clean）都启动一次 swiftpm，

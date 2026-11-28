@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## v0.8.0 (2026-11-28)
+
+- 新增「调整顺序…」：菜单里打开一个 `NSPanel` + `NSTableView` 小面板，鼠标拖动行即可重排自选股
+- 顺序的唯一真相是 `stocks.json` 数组顺序：`AppModel.move(from:to:)` 移动后立即写盘，菜单列表与菜单栏文字顺序同步生效
+- 新增 `ReorderDropCalculator`（Core，纯逻辑）：负责把 NSTableView 的 DropOn 落点改写成插入边界、把「插入位」换算成最终下标，并把「拖回原位」判定为不动，避免无意义写盘与重绘
+- 拖动源行从 draggingInfo 的 pasteboard 读取，并校验 `draggingSource` 必须是本表格：外部拖入一律拒绝
+- 隐藏的股票同样可拖动，`showInMenuBar` 与顺序正交；单只股票、空列表、越界下标均安全
+- 保留原菜单与全部交互不变（`NSMenu` 本身不支持行重排；自定义 view 只在非粘滞菜单跟踪期间收到 `mouseDragged:`，状态栏菜单是粘滞的）
+- 自检 79 → 107 项；另外用一次性 harness 直接驱动真实 `ReorderWindowController` 的拖动数据源回调验证 13 项（拖动→顺序→写盘、拒绝外部拖入、DropOn 改写、空列表）
+
 ## v0.7.2 (2026-11-26)
 
 - LaunchAgent 去掉 `KeepAlive`，只保留 `RunAtLoad`：登录时启动一次，用户退出后不再被 launchd 强行拉起
