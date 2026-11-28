@@ -1,7 +1,7 @@
 # Stockbar2 — 仅用 Command Line Tools 构建/安装，不需要 Xcode。
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
-VERSION       := 0.9.3
+VERSION       := 0.9.4
 BUILD_ROOT    := $(CURDIR)/.build
 # 用 .build/release 而不是写死某个构建系统的内部布局：它是 SwiftPM 自己维护的稳定
 # 符号链接（native 指向 arm64-apple-macosx/release，swiftbuild 指向 out/Products/Release），
