@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## v0.9.0 (2026-11-28)
+
+- 菜单里的「添加股票…」「调整顺序…」以及每行子菜单的显示/隐藏、删除全部收进一个面板，改名「**股票设置…**」
+  - 顶部输入框 + 「添加」（回车也可提交），不再弹窗输入
+  - 每行行尾：眼睛图标切换菜单栏显示、删除按钮（带确认 sheet）
+  - 行仍可拖动重排，顺序与显示开关互不影响
+- 股票列表每行固定显示 `名称 代码`（`贵州茅台 sh600519`），避免重名混淆
+- 菜单精简：不再有 per-row 子菜单，空列表提示改为「打开股票设置」
+- `make test` 15.2s → 1.2s，`make install` 5s → 0.9s（详见 v0.8.1）
+- 自检 110 项
+
+## v0.8.1 (2026-11-28)
+
+- 修复 `make test` / `make install` 每次全量编译：根因是 SwiftPM 默认构建引擎 `swiftbuild` 在 CLT-only 环境下每隔一轮把整个 Stockbar2Core 判为 dirty，全量重编 13 个文件并重链两个产物（实测 0.97s / 5.1s 交替；`--disable-build-manifest-caching` 无效）
+- 改用 `--build-system native`：稳定 0.66s 不重编，并已验证仍正确响应源文件新增/修改/删除
+- `make test` 直接跑已构建的自检二进制，不再经 `swift run`（后者会自己再做一次构建判定）
+- `BUILD_DIR` 改用 SwiftPM 两种引擎都维护的 `.build/release` 符号链接，不写死内部布局
+- 修复刷新取消要等满 10s 才返回：`URLSession` 在 `task.cancel()` 之后不会立刻回调，会挂到 `requestTimeout`；新增 `CancelSignal` 与取数任务竞争，取消时立即返回，同时仍显式 cancel 底层 task（否则 `stopLoading` 从不被调用）
+
 ## v0.8.0 (2026-11-28)
 
 - 新增「调整顺序…」：菜单里打开一个 `NSPanel` + `NSTableView` 小面板，鼠标拖动行即可重排自选股
