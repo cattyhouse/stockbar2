@@ -171,9 +171,11 @@ final class StockSettingsWindowController: NSObject {
                 quote.formatPrice(quote.price), quote.formatPercent(quote.changePercent)]
     }
 
-    /// 全部行的统一列宽，保证同列左对齐。
-    private func currentWidths() -> [StockColumnLayout.Column: Int] {
-        columns.widths(for: model.watches.map { rowFields(for: $0) })
+    /// 全部行的统一列宽：按面板实际字体实测，保证同列左对齐且不留多余空隙。
+    private func currentWidths() -> [StockColumnLayout.Column: CGFloat] {
+        let rows = model.watches.map { rowFields(for: $0) }
+        let content = StockRowMetrics.contentWidths(rows: rows, fonts: StockRowView.columnFonts)
+        return columns.columnWidths(contentWidths: content)
     }
 
     private func setStatus(_ text: String, isError: Bool = false) {
@@ -465,9 +467,9 @@ final class StockRowView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    static let columnGap: CGFloat = 12
+    static let columnGap: CGFloat = StockColumnLayout().gap
 
-    func configure(fields: [String], widths: [StockColumnLayout.Column: Int],
+    func configure(fields: [String], widths: [StockColumnLayout.Column: CGFloat],
                    movement: PriceMovement,
                    visible: Bool, row: Int,
                    target: AnyObject, toggleAction: Selector, removeAction: Selector) {
@@ -483,10 +485,10 @@ final class StockRowView: NSTableCellView {
         priceLabel.textColor = valueColor
         percentLabel.textColor = valueColor
 
-        // 列宽按整表统一值换算成点，保证每行同列起点一致
-        nameWidth.constant = CGFloat(widths[.name] ?? 8) * StockRowView.unitWidth
-        codeWidth.constant = CGFloat(widths[.code] ?? 8) * StockRowView.unitWidth
-        priceWidth.constant = CGFloat(widths[.price] ?? 9) * StockRowView.unitWidth
+        // 列宽已经是实测点值，直接用作约束；末列（涨跌幅）不吃间隔，避免右侧留白
+        nameWidth.constant = max(0, (widths[.name] ?? 0) - StockRowView.columnGap)
+        codeWidth.constant = max(0, (widths[.code] ?? 0) - StockRowView.columnGap)
+        priceWidth.constant = max(0, (widths[.price] ?? 0) - StockRowView.columnGap)
 
         toggleButton.target = target
         toggleButton.action = toggleAction
@@ -503,8 +505,14 @@ final class StockRowView: NSTableCellView {
         removeButton.toolTip = "从自选列表删除"
     }
 
-    /// 一个「宽字符单位」对应的点数，用于把列宽（宽字符数）换算成布局约束。
-    static let unitWidth: CGFloat = 8
+    /// 每列使用的字体：名称用系统字体、代码用等宽小字、数值用等宽字体。
+    /// 与 `columnWidths` 的实测口径必须一致，否则列位会偏。
+    static let columnFonts: [StockColumnLayout.Column: NSFont] = [
+        .name: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+        .code: NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular),
+        .price: numericFont,
+        .percent: numericFont,
+    ]
 
     /// 等宽数字字体：价格跳动时字宽不变，避免整列抖动。
     /// monospacedDigitSystemFont 在部分系统上 symbolicTraits 不含 .monoSpace，

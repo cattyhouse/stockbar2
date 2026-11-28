@@ -37,7 +37,7 @@ final class StatusBarController: NSObject {
     /// 这样菜单展开期间价格也能实时刷新（重建 NSMenu 对已展开菜单无效）。
     private var menuStructureKey: String = ""
     private var rowItems: [String: NSMenuItem] = [:]
-    /// 菜单行与设置面板共用同一套列宽，保证两处同列左对齐到同一位置。
+    /// 菜单行与设置面板共用同一套列布局，保证两处同列左对齐到同一位置。
     private let columns = StockColumnLayout()
 
     func render() {
@@ -60,11 +60,22 @@ final class StatusBarController: NSObject {
     /// 只更新已建菜单行的标题（保持菜单对象不变，已展开的菜单会立即重绘）。
     /// 列宽按「本次全部行」统一计算，否则每行各自算会参差不齐。
     private func updateRowTitles(pairs: [(Watch, Quote)]) {
-        let widths = columns.widths(for: pairs.map { menuFields(watch: $0.0, quote: $0.1) })
+        let widths = menuColumnWidths(pairs: pairs)
         for (watch, quote) in pairs {
             guard let row = rowItems[watch.normalizedCode] else { continue }
             row.attributedTitle = menuRowTitle(watch: watch, quote: quote, widths: widths)
         }
+    }
+
+    /// 按菜单字体实测每列内容宽度，再换算成列占位宽（内容宽 + 间隔）。
+    /// 实测而不是估算：估算会把列推得太远，导致菜单过宽且右侧空白过多。
+    private func menuColumnWidths(pairs: [(Watch, Quote)]) -> [StockColumnLayout.Column: CGFloat] {
+        let rows = pairs.map { menuFields(watch: $0.0, quote: $0.1) }
+        let content = StockRowMetrics.contentWidths(
+            rows: rows,
+            fonts: StockRowMetrics.uniformFonts(NSFont.menuFont(ofSize: 0))
+        )
+        return columns.columnWidths(contentWidths: content)
     }
 
     /// 菜单行的四个字段：名称、代码、价格、涨跌幅。缺行情时价格与涨跌幅留空。
@@ -76,7 +87,7 @@ final class StatusBarController: NSObject {
 
     /// 菜单行富文本：四列用 tab stop 对齐（不用空格凑），
     /// 价格与涨跌幅都按涨红跌绿着色；名称和代码保持系统色。
-    private func menuRowTitle(watch: Watch, quote: Quote, widths: [StockColumnLayout.Column: Int]) -> NSAttributedString {
+    private func menuRowTitle(watch: Watch, quote: Quote, widths: [StockColumnLayout.Column: CGFloat]) -> NSAttributedString {
         let fields = menuFields(watch: watch, quote: quote)
         let font = NSFont.menuFont(ofSize: 0)
         // 价格与涨跌幅两列用同一颜色：都取决于涨跌方向。
@@ -86,10 +97,12 @@ final class StatusBarController: NSObject {
         let percentText = fields[3]
 
         let style = NSMutableParagraphStyle()
-        // tab stop 位置按「宽字符数 ≈ 字符宽度」换算成点：菜单字体下 1 个宽字符约 8pt，
-        // 这里用实测更稳的比例（见自检与实测记录），并按列宽累积。
-        style.tabStops = columns.tabStopOffsets(widths: widths).map {
-            NSTextTab(textAlignment: .left, location: CGFloat($0) * Self.tabPointWidth)
+        // tab 位置来自实测列宽（点），不做"每个字符多少点"的估算。
+        // 只在前三列之后放 tab stop；涨跌幅列是行尾，不需要 tab，
+        // 多放一个 tab stop 会把 NSMenuItem 的最小行宽推到该位置，菜单反而变宽。
+        let offsets = columns.columnOffsets(widths: widths)
+        style.tabStops = [offsets[1], offsets[2]].map {
+            NSTextTab(textAlignment: .left, location: $0, options: [:])
         }
 
         // 名称、代码保持系统色；价格与涨跌幅着色。
@@ -110,8 +123,6 @@ final class StatusBarController: NSObject {
         return text
     }
 
-    /// 一个「宽字符单位」对应的点数。菜单字体下实测约 8pt（见 CHANGELOG 实测记录）。
-    private static let tabPointWidth: CGFloat = 8
 
     /// 状态栏文字：多只用 "|" 分隔，颜色与背景相反。
     func statusTitle(pairs: [(Watch, Quote)], badge: StatusBadge) -> NSAttributedString {
@@ -146,7 +157,7 @@ final class StatusBarController: NSObject {
             empty.target = self
             menu.addItem(empty)
         } else {
-            let widths = columns.widths(for: pairs.map { menuFields(watch: $0.0, quote: $0.1) })
+            let widths = menuColumnWidths(pairs: pairs)
             for (watch, quote) in pairs {
                 let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
                 row.attributedTitle = menuRowTitle(watch: watch, quote: quote, widths: widths)

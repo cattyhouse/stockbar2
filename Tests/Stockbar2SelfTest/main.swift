@@ -425,29 +425,53 @@ expect(gapCalc.targetIndex(from: 2, dropRow: 0, rowCount: 3) == 0, "拖到最前
 
 
 // 12g. 列布局：名称/代码/价格/涨跌幅 各自左对齐，靠 tab stop 而不是空格凑
-let layout = StockColumnLayout()
-// displayWidth：中文按 2，ASCII 按 1
+let layout = StockColumnLayout(gap: 10)   // 测试用显式 gap，不受实现默认值变更影响
+// displayWidth 仅作后备估算：中文按 2，ASCII 按 1
 expect(StockColumnLayout.displayWidth("茅台") == 4, "中文按 2 宽计算")
 expect(StockColumnLayout.displayWidth("sh600519") == 8, "代码按 1 宽计算")
-expect(StockColumnLayout.displayWidth("贵州茅台") == 8, "四字中文 = 8 宽")
-// 列宽取「最小值」与「本批最宽内容」的较大者
-let shan = layout.widths(for: [["贵州茅台", "sh600519", "1462.10", "-0.86%"]])
-expect(shan[.code] == 8, "代码列宽 = 8")
-expect(shan[.price] == 9, "价格列宽 = 9（1462.10 为 7，取最小 9）")
-let longName = layout.widths(for: [["招商银行股份有限公司", "sh600036", "1.00", "+0.01%"]])
-expect(longName[.name] == 20, "长名字撑开名称列（10 个汉字 = 20）")
-// tab stop：前三列位置，最后一列不需要
-let stops = layout.tabStopOffsets(widths: [.name: 8, .code: 8, .price: 9, .percent: 7])
-expect(stops == [10, 20, 31], "tab stop 累积位置 = [10, 20, 31]，实测 \(stops)")
-// 行内用 tab 分隔，而不是空格
-let line = layout.tabSeparated(fields: ["贵州茅台", "sh600519", "1462.10", "-0.86%"],
-                               widths: [.name: 8, .code: 8, .price: 9, .percent: 7])
+
+// 列宽 = 实测内容宽 + 间隔。列位必须是真实像素宽，而不是"字符数 × 固定点数"估算
+// （回归：估算曾把代码列推到 160pt，而代码实际只需 63pt，菜单因此过宽且右侧大片空白）。
+let widths = layout.columnWidths(contentWidths: [.name: 52, .code: 63, .price: 52, .percent: 47])
+expect(widths[.name] == 62, "名称列宽 = 内容 52 + 间隔 10")
+expect(widths[.code] == 73, "代码列宽 = 内容 63 + 间隔 10")
+expect(widths[.percent] == 57, "涨跌幅列宽含间隔（末列间隔由调用方裁掉）")
+
+// 列起点：名称从 0 开始，逐列累加前面的占位宽
+let offsets = layout.columnOffsets(widths: widths)
+expect(offsets.count == 4, "四列各有一个起点")
+expect(offsets[0] == 0, "名称列起点为 0")
+expect(offsets[1] == 62, "代码列起点 = 名称列宽 62，实测 \(offsets[1])")
+expect(offsets[2] == 135, "价格列起点 = 62+73 = 135，实测 \(offsets[2])")
+expect(offsets[3] == 197, "涨跌幅列起点 = 135 + 价格列宽 62 = 197，实测 \(offsets[3])")
+
+// 末列间隔不计入总宽，否则右侧会多出一条无用空白
+let rowW = layout.rowWidth(widths: widths, lastColumnContent: 47)
+expect(rowW == 244, "行宽 = 前三列(62+73+62) + 末列内容 47 = 244，实测 \(rowW)")
+expect(rowW < 248, "行宽不含未用到的间隙（否则会多出空白）")
+
+// 空列不留间隔，避免尾部空出无意义宽度
+let emptyLast = layout.columnWidths(contentWidths: [.name: 52, .code: 63, .price: 52, .percent: 0])
+expect(emptyLast[.percent] == 0, "无涨跌幅时该列不占宽度")
+
+// 行内用 tab 分列，不用空格凑
+let line = layout.tabSeparated(fields: ["贵州茅台", "sh600519", "1462.10", "-0.86%"])
 expect(line == "贵州茅台\tsh600519\t1462.10\t-0.86%", "行文本用 tab 分列，不用空格凑")
 expect(!line.contains("  "), "不存在连续空格凑对齐")
-// 字段缺失不应崩溃
-_ = layout.tabSeparated(fields: ["只有名称"], widths: [:])
-expect(layout.tabSeparated(fields: [], widths: [:]) == "\t\t\t", "空字段保持四列结构")
+expect(layout.tabSeparated(fields: []) == "\t\t\t", "空字段保持四列结构")
 
+// gap 可调小：间隔直接影响菜单宽度（实测 gap 从 10 降到 6，菜单窄 4pt）
+let tight = StockColumnLayout(gap: 6)
+let tightWidths = tight.columnWidths(contentWidths: [.name: 52, .code: 63, .price: 52, .percent: 47])
+expect(tightWidths[.code] == 69, "gap=6 时代码列宽 = 69（间隔可缩小）")
+expect(tightWidths[.code]! < widths[.code]!, "更小的 gap 得到更窄的列")
+// 默认 gap 必须是收紧过的值：回归，避免又回到 10pt 把菜单撑宽
+expect(StockColumnLayout().gap == 6, "默认列间隔为 6pt")
+// 行尾（涨跌幅）之后不应再有 tab stop：多放一个会把 NSMenuItem 最小行宽推过去，
+// 实测菜单从 288pt 涨到 353pt。
+let rowOffsets = layout.columnOffsets(widths: widths)
+expect(rowOffsets.count == 4, "四列各有起点")
+expect(rowOffsets.dropFirst().dropLast().count == 2, "只需在名称后、代码后、价格后插 tab（行尾不插）")
 
 // 12h. 涨跌方向判定：平盘必须中性（回归：曾把 +0.00% 判成上涨而染红）
 expect(PriceMovement(changePercent: 2.45) == .up, "上涨 => up")

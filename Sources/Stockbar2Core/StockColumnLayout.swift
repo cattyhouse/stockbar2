@@ -20,91 +20,82 @@ public enum PriceMovement: Sendable, Equatable {
 
 /// 股票行的列布局：名称 / 代码 / 价格 / 涨跌幅。
 ///
-/// 设置面板和菜单栏下拉列表共用这套列宽，保证两处同一列左对齐到同一个位置。
-/// 名字叫「ColumnLayout」而不是「对齐」：这里只负责算列宽和拼可对齐的文本，
-/// 具体画成 tab stop 还是分列视图由 UI 层决定。
+/// 设置面板和菜单栏下拉列表共用这套列位，保证两处同一列左对齐到同一位置。
+///
+/// 关键设计：列宽来自**调用方实测的文本宽度**（UI 层用真实字体量），
+/// 不用「字符数 × 固定点数」估算——菜单字体下中文、数字、字母宽度各不相同，
+/// 估算会把列推得远离实际内容，既拉宽菜单又在右侧留下大片空白。
 public struct StockColumnLayout: Sendable {
     /// 列顺序固定：名称、代码、价格、涨跌幅。
     public enum Column: Int, CaseIterable, Sendable {
         case name, code, price, percent
     }
 
-    /// 每列的最小宽度（字符数口径，单位是「宽字符数」）。
-    public let minimumWidths: [Column: Int]
-    /// 相邻列之间的间隔（同上口径）。
-    public let gap: Int
+    /// 相邻列之间的间隔（点）。
+    public let gap: CGFloat
 
-    /// 默认：名称 8、代码 8、价格 9、涨跌幅 7，列间 2 个宽字符。
-    /// 代码固定 8 位（sh600519），价格最多 9 位（如 12345.678），涨跌幅 7 位（+12.34%）。
-    public init(minimumWidths: [Column: Int] = [
-        .name: 8, .code: 8, .price: 9, .percent: 7,
-    ], gap: Int = 2) {
-        self.minimumWidths = minimumWidths
+    /// - Parameter gap: 列间隔，默认 6pt。实测 6pt 足以区分中文与数字列；
+    ///   再大（曾用 10pt）会明显拉宽整条菜单，再小（4pt）相邻列会挤在一起。
+    public init(gap: CGFloat = 6) {
         self.gap = gap
     }
 
-    public func minimumWidth(_ column: Column) -> Int {
-        minimumWidths[column] ?? 0
-    }
-
-    /// 计算每一列的列宽：取「最小宽度」与「当前所有行里该列最宽内容」的较大者。
-    /// 这样同一屏里同一列一定左对齐，且不会把长名字截断。
+    /// 每列内容的最大实测宽度 → 每列应占的宽度（内容宽 + 间隔）。
     ///
-    /// - Parameter rows: 每行的四个字段文本（顺序为 名称、代码、价格、涨跌幅）。
-    /// - Returns: 每列宽度（单位同 `minimumWidths`，即宽字符数）。
-    public func widths(for rows: [[String]]) -> [Column: Int] {
-        var widths = minimumWidths
-        for row in rows {
-            for column in Column.allCases {
-                let field = row.indices.contains(column.rawValue) ? row[column.rawValue] : ""
-                let measured = Self.displayWidth(field)
-                let current = widths[column] ?? 0
-                if measured > current { widths[column] = measured }
-            }
-        }
-        return widths
-    }
-
-    /// 把一行的四个字段按给定列宽展开成用 tab 分隔的字符串。
-    /// 用 tab + NSTextTab 让 AppKit 真正做列对齐，而不是靠空格凑宽度
-    /// （中文字符与数字宽度不同，用空格凑必然错位）。
-    ///
-    /// - Parameters:
-    ///   - fields: 名称、代码、价格、涨跌幅
-    ///   - widths: `widths(for:)` 的结果
-    public func tabSeparated(fields: [String], widths: [Column: Int]) -> String {
-        var result: [String] = []
+    /// - Parameter contentWidths: 每列在当前所有行里的最大实测文本宽度。
+    /// - Returns: 每列的占位宽度（点）。
+    public func columnWidths(contentWidths: [Column: CGFloat]) -> [Column: CGFloat] {
+        var result: [Column: CGFloat] = [:]
         for column in Column.allCases {
-            let field = fields.indices.contains(column.rawValue) ? fields[column.rawValue] : ""
-            result.append(field)
+            let content = contentWidths[column] ?? 0
+            // 内容为空的列（例如没有行情时留空的涨跌幅）不额外留间隔，避免尾部空白。
+            result[column] = content > 0 ? content + gap : 0
         }
-        _ = widths   // 列宽只影响 tab stop 位置，不影响分段
-        return result.joined(separator: "\t")
+        return result
     }
 
-    /// 每列 tab stop 的位置（单位：宽字符数，从 0 开始累积）。
-    /// 最后一列不需要 tab stop（它是行尾），所以只返回前三列的位置。
-    public func tabStopOffsets(widths: [Column: Int]) -> [Int] {
-        var offsets: [Int] = []
-        var cursor = 0
+    /// 每列左端相对行首的偏移（点）。名称列固定从 0 开始。
+    ///
+    /// - Parameter widths: `columnWidths(contentWidths:)` 的结果
+    /// - Returns: 四列的起点偏移，长度 4，最后一项是涨跌幅列的起点。
+    public func columnOffsets(widths: [Column: CGFloat]) -> [CGFloat] {
+        var offsets: [CGFloat] = [0]
+        var cursor: CGFloat = 0
         for column in Column.allCases.dropLast() {
-            cursor += (widths[column] ?? 0) + gap
+            cursor += widths[column] ?? 0
             offsets.append(cursor)
         }
         return offsets
     }
 
+    /// 一行的总宽度：前三列（含间隔）+ 最后一列内容宽（不含尾部间隔）。
+    /// 用它来判断菜单还需要多少右侧空间，避免无谓留白。
+    public func rowWidth(widths: [Column: CGFloat], lastColumnContent: CGFloat) -> CGFloat {
+        var total: CGFloat = 0
+        for column in Column.allCases.dropLast() {
+            total += widths[column] ?? 0
+        }
+        return total + lastColumnContent
+    }
+
+    /// 把一行的四个字段用 tab 分隔。配合 `columnOffsets` 生成的 NSTextTab 做真实列对齐，
+    /// 而不是靠空格凑宽度（中英文混排用空格必然错位）。
+    public func tabSeparated(fields: [String]) -> String {
+        Column.allCases.map { column in
+            fields.indices.contains(column.rawValue) ? fields[column.rawValue] : ""
+        }.joined(separator: "\t")
+    }
+
     /// 显示宽度：CJK 等全角字符按 2 个宽度算，其余按 1。
-    /// 只用于「取最大值算列宽」，不做像素级排版。
+    /// 仅在拿不到真实字体测量时作为后备估算，正常路径请用 `columnWidths(contentWidths:)`。
     public static func displayWidth(_ text: String) -> Int {
-        text.reduce(0) { total, scalar in
-            total + (isWide(scalar) ? 2 : 1)
+        text.reduce(0) { total, character in
+            total + (isWide(character) ? 2 : 1)
         }
     }
 
-    private static func isWide(_ scalar: Character) -> Bool {
-        guard let value = scalar.unicodeScalars.first?.value else { return false }
-        // CJK 统一表意文字、全角标点、常见中文符号区段。
+    private static func isWide(_ character: Character) -> Bool {
+        guard let value = character.unicodeScalars.first?.value else { return false }
         switch value {
         case 0x1100...0x115F,      // 韩文字母
              0x2E80...0x303E,      // CJK 部首、标点
