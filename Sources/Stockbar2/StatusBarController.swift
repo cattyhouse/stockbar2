@@ -7,7 +7,7 @@ final class StatusBarController: NSObject {
     private let model: AppModel
     private var searchObserver: NSObjectProtocol?
     /// 强引用持有，否则窗口控制器会被释放、面板消失。
-    private var reorderWindow: ReorderWindowController?
+    private var settingsWindow: StockSettingsWindowController?
 
     init(model: AppModel) {
         self.model = model
@@ -47,7 +47,7 @@ final class StatusBarController: NSObject {
             updateRowTitles(pairs: pairs)
         }
         // 面板可能和菜单同时开着（floating），增删股票后要让它的列表同步。
-        reorderWindow?.refresh()
+        settingsWindow?.refresh()
     }
 
     /// 只更新已建菜单行的标题（保持菜单对象不变，已展开的菜单会立即重绘）。
@@ -89,7 +89,7 @@ final class StatusBarController: NSObject {
         rowItems.removeAll()
 
         if pairs.isEmpty {
-            let empty = NSMenuItem(title: "尚未添加股票 — 点此添加", action: #selector(addStock), keyEquivalent: "")
+            let empty = NSMenuItem(title: "尚未添加股票 — 打开股票设置", action: #selector(openSettings), keyEquivalent: "")
             empty.target = self
             menu.addItem(empty)
         } else {
@@ -101,31 +101,17 @@ final class StatusBarController: NSObject {
                     title = "\(watch.displayName)  --"
                 }
                 let row = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                // 子菜单：删除该股票
-                let rowMenu = NSMenu()
-                let toggle = NSMenuItem(title: watch.showInMenuBar ? "隐藏 \(watch.displayName)" : "显示 \(watch.displayName)", action: #selector(toggleVisibility(_:)), keyEquivalent: "")
-                toggle.target = self
-                toggle.representedObject = watch.normalizedCode
-                rowMenu.addItem(toggle)
-                let delete = NSMenuItem(title: "删除 \(watch.displayName)", action: #selector(removeStock(_:)), keyEquivalent: "")
-                delete.target = self
-                delete.representedObject = watch.normalizedCode
-                rowMenu.addItem(delete)
-                row.submenu = rowMenu
                 rowItems[watch.normalizedCode] = row
                 menu.addItem(row)
             }
             menu.addItem(NSMenuItem.separator())
-            let reorder = NSMenuItem(title: "调整顺序…", action: #selector(reorderStocks), keyEquivalent: "")
-            reorder.target = self
-            menu.addItem(reorder)
             let refresh = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
             refresh.target = self
             menu.addItem(refresh)
         }
-        let add = NSMenuItem(title: "添加股票…", action: #selector(addStock), keyEquivalent: "a")
-        add.target = self
-        menu.addItem(add)
+        let settings = NSMenuItem(title: "股票设置…", action: #selector(openSettings), keyEquivalent: "a")
+        settings.target = self
+        menu.addItem(settings)
 
         // 数据源子菜单：手动选择，不做自动切换
         let sourceMenu = NSMenu()
@@ -169,9 +155,9 @@ final class StatusBarController: NSObject {
         String(format: "%+.2f%%", value)
     }
 
-    @objc private func reorderStocks() {
-        if reorderWindow == nil { reorderWindow = ReorderWindowController(model: model) }
-        reorderWindow?.show()
+    @objc private func openSettings() {
+        if settingsWindow == nil { settingsWindow = StockSettingsWindowController(model: model) }
+        settingsWindow?.show()
     }
 
     @objc private func refreshNow() {
@@ -203,19 +189,6 @@ final class StatusBarController: NSObject {
         render()
     }
 
-    @objc private func toggleVisibility(_ sender: NSMenuItem) {
-        guard let code = sender.representedObject as? String,
-              let watch = model.watches.first(where: { $0.normalizedCode == code }) else { return }
-        model.setShowInMenuBar(code: code, show: !watch.showInMenuBar)
-        render()
-    }
-
-    @objc private func removeStock(_ sender: NSMenuItem) {
-        guard let code = sender.representedObject as? String else { return }
-        model.remove(code: code)
-        render()
-    }
-
     @objc private func selectSource(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let source = QuoteSource(rawValue: raw) else { return }
@@ -225,60 +198,6 @@ final class StatusBarController: NSObject {
 
     @objc private func quit() {
         NSApplication.shared.terminate(nil)
-    }
-
-    @objc private func addStock() {
-        let alert = NSAlert()
-        alert.messageText = "添加 A 股"
-        alert.informativeText = "输入六位代码或股票名称"
-        let field = NSTextField(string: "")
-        field.placeholderString = "600519 / 贵州茅台"
-        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        alert.accessoryView = field
-        alert.addButton(withTitle: "添加")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let keyword = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return }
-        Task {
-            do {
-                let results = try await SearchService.search(keyword: keyword)
-                await MainActor.run {
-                    if results.isEmpty {
-                        let error = NSAlert()
-                        error.messageText = "未找到匹配的 A 股"
-                        error.runModal()
-                    } else if results.count == 1 {
-                        model.add(results[0])
-                    } else {
-                        self.showPicker(results)
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    let failure = NSAlert()
-                    failure.messageText = "搜索失败"
-                    failure.informativeText = error.localizedDescription
-                    failure.runModal()
-                }
-            }
-        }
-    }
-
-    private func showPicker(_ results: [SearchResult]) {
-        let alert = NSAlert()
-        alert.messageText = "选择股票"
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
-        for result in results {
-            popup.addItem(withTitle: "\(result.name) \(result.code)")
-        }
-        alert.accessoryView = popup
-        alert.addButton(withTitle: "添加")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let index = popup.indexOfSelectedItem
-        guard results.indices.contains(index) else { return }
-        model.add(results[index])
     }
 }
 
