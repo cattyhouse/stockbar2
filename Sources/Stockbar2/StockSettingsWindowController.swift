@@ -18,6 +18,11 @@ final class StockSettingsWindowController: NSObject {
     private let addButton = NSButton()
     private let statusLabel = NSTextField(labelWithString: "")
     private let hintLabel = NSTextField(labelWithString: "拖动行可调整顺序；顺序同时作用于菜单列表和菜单栏文字。")
+    /// 行情接口与自动刷新从下拉菜单移到这里（菜单项不再有子菜单，左右留白才能对称）。
+    private let sourcePopup = NSPopUpButton()
+    private let intervalPopup = NSPopUpButton()
+    private let sourceLabel = NSTextField(labelWithString: "行情接口")
+    private let intervalLabel = NSTextField(labelWithString: "自动刷新")
 
     private let dropCalculator = ReorderDropCalculator()
     private let columns = StockColumnLayout()
@@ -29,7 +34,7 @@ final class StockSettingsWindowController: NSObject {
     init(model: AppModel) {
         self.model = model
         panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 440),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 500),
             styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered,
             defer: false
@@ -119,6 +124,27 @@ final class StockSettingsWindowController: NSObject {
         emptyLabel.isHidden = true
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        for label in [sourceLabel, intervalLabel] {
+            label.font = .systemFont(ofSize: 12)
+            label.textColor = .secondaryLabelColor
+            label.translatesAutoresizingMaskIntoConstraints = false
+        }
+        sourcePopup.translatesAutoresizingMaskIntoConstraints = false
+        intervalPopup.translatesAutoresizingMaskIntoConstraints = false
+        sourcePopup.target = self
+        sourcePopup.action = #selector(selectSource)
+        intervalPopup.target = self
+        intervalPopup.action = #selector(selectInterval)
+
+        let settingsRow = NSStackView(views: [sourceLabel, sourcePopup, intervalLabel, intervalPopup])
+        settingsRow.orientation = .horizontal
+        settingsRow.spacing = 8
+        settingsRow.alignment = .firstBaseline
+        settingsRow.translatesAutoresizingMaskIntoConstraints = false
+        // 两个下拉框等宽，避免文字长短不同导致控件宽度跳动
+        sourcePopup.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        intervalPopup.widthAnchor.constraint(equalToConstant: 90).isActive = true
+
         let content = NSView()
         content.addSubview(inputField)
         content.addSubview(addButton)
@@ -126,6 +152,7 @@ final class StockSettingsWindowController: NSObject {
         content.addSubview(scrollView)
         content.addSubview(emptyLabel)   // 后加入 => 绘制在 scrollView 之上
         content.addSubview(hintLabel)
+        content.addSubview(settingsRow)
         NSLayoutConstraint.activate([
             inputField.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
             inputField.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
@@ -146,7 +173,11 @@ final class StockSettingsWindowController: NSObject {
 
             hintLabel.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
             hintLabel.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -12),
-            hintLabel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10),
+
+            settingsRow.topAnchor.constraint(equalTo: hintLabel.bottomAnchor, constant: 10),
+            settingsRow.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            settingsRow.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -12),
+            settingsRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
 
             emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
@@ -158,6 +189,41 @@ final class StockSettingsWindowController: NSObject {
     private func reloadData() {
         tableView.reloadData()
         emptyLabel.isHidden = !model.watches.isEmpty
+        reloadSettings()
+    }
+
+    /// 下拉框要跟随模型当前值（可能被别处改动，或面板关着时改过）。
+    private func reloadSettings() {
+        sourcePopup.removeAllItems()
+        for source in QuoteSource.allCases {
+            sourcePopup.addItem(withTitle: source.displayName)
+            sourcePopup.lastItem?.representedObject = source.rawValue
+        }
+        if let index = QuoteSource.allCases.firstIndex(of: model.source) {
+            sourcePopup.selectItem(at: index)
+        }
+        intervalPopup.removeAllItems()
+        for seconds in SettingsStore.allowedIntervals {
+            intervalPopup.addItem(withTitle: "\(seconds) 秒")
+        }
+        if let index = SettingsStore.allowedIntervals.firstIndex(of: model.refreshInterval) {
+            intervalPopup.selectItem(at: index)
+        }
+    }
+
+    @objc private func selectSource() {
+        guard let raw = sourcePopup.selectedItem?.representedObject as? String,
+              let source = QuoteSource(rawValue: raw) else { return }
+        model.setSource(source)
+        setStatus("行情接口已切换为 \(source.displayName)")
+    }
+
+    @objc private func selectInterval() {
+        let index = intervalPopup.indexOfSelectedItem
+        guard SettingsStore.allowedIntervals.indices.contains(index) else { return }
+        let seconds = SettingsStore.allowedIntervals[index]
+        model.setRefreshInterval(seconds)
+        setStatus("自动刷新已设为 \(seconds) 秒")
     }
 
     /// 行的四个字段：名称、代码、价格、涨跌幅。
@@ -174,8 +240,7 @@ final class StockSettingsWindowController: NSObject {
     /// 全部行的统一列宽：按面板实际字体实测，保证同列左对齐且不留多余空隙。
     private func currentWidths() -> [StockColumnLayout.Column: CGFloat] {
         let rows = model.watches.map { rowFields(for: $0) }
-        let content = StockRowMetrics.contentWidths(rows: rows, fonts: StockRowView.columnFonts)
-        return columns.columnWidths(contentWidths: content)
+        return StockRowMetrics.contentWidths(rows: rows, fonts: StockRowView.columnFonts)
     }
 
     private func setStatus(_ text: String, isError: Bool = false) {
@@ -485,10 +550,11 @@ final class StockRowView: NSTableCellView {
         priceLabel.textColor = valueColor
         percentLabel.textColor = valueColor
 
-        // 列宽已经是实测点值，直接用作约束；末列（涨跌幅）不吃间隔，避免右侧留白
-        nameWidth.constant = max(0, (widths[.name] ?? 0) - StockRowView.columnGap)
-        codeWidth.constant = max(0, (widths[.code] ?? 0) - StockRowView.columnGap)
-        priceWidth.constant = max(0, (widths[.price] ?? 0) - StockRowView.columnGap)
+        // 列宽 = 该列内容宽；列之间的间距由约束里的 columnGap 单独给出，
+        // 这样每一列的间隙都严格相同，不会因各行内容长短不同而忽宽忽窄。
+        nameWidth.constant = max(0, widths[.name] ?? 0)
+        codeWidth.constant = max(0, widths[.code] ?? 0)
+        priceWidth.constant = max(0, widths[.price] ?? 0)
 
         toggleButton.target = target
         toggleButton.action = toggleAction

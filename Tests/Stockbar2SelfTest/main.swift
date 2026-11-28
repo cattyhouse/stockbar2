@@ -430,28 +430,37 @@ let layout = StockColumnLayout(gap: 10)   // 测试用显式 gap，不受实现�
 expect(StockColumnLayout.displayWidth("茅台") == 4, "中文按 2 宽计算")
 expect(StockColumnLayout.displayWidth("sh600519") == 8, "代码按 1 宽计算")
 
-// 列宽 = 实测内容宽 + 间隔。列位必须是真实像素宽，而不是"字符数 × 固定点数"估算
-// （回归：估算曾把代码列推到 160pt，而代码实际只需 63pt，菜单因此过宽且右侧大片空白）。
-let widths = layout.columnWidths(contentWidths: [.name: 52, .code: 63, .price: 52, .percent: 47])
-expect(widths[.name] == 62, "名称列宽 = 内容 52 + 间隔 10")
-expect(widths[.code] == 73, "代码列宽 = 内容 63 + 间隔 10")
-expect(widths[.percent] == 57, "涨跌幅列宽含间隔（末列间隔由调用方裁掉）")
-
-// 列起点：名称从 0 开始，逐列累加前面的占位宽
-let offsets = layout.columnOffsets(widths: widths)
+// 列起点 = 前一列起点 + 前一列「实际内容宽」+ gap。
+// 回归：曾用「内容宽 + gap」累加，各列内容长短不同时会把多余宽度堆到某一处，
+// 实测出现 25.4 / 3.4 / 6.4 这种忽宽忽窄的列间距。
+let content: [StockColumnLayout.Column: CGFloat] = [.name: 52, .code: 63, .price: 41, .percent: 47]
+let offsets = layout.columnOffsets(contentWidths: content)
 expect(offsets.count == 4, "四列各有一个起点")
 expect(offsets[0] == 0, "名称列起点为 0")
-expect(offsets[1] == 62, "代码列起点 = 名称列宽 62，实测 \(offsets[1])")
-expect(offsets[2] == 135, "价格列起点 = 62+73 = 135，实测 \(offsets[2])")
-expect(offsets[3] == 197, "涨跌幅列起点 = 135 + 价格列宽 62 = 197，实测 \(offsets[3])")
+expect(offsets[1] == 62, "代码列起点 = 52+10 = 62，实测 \(offsets[1])")
+expect(offsets[2] == 135, "价格列起点 = 62+63+10 = 135，实测 \(offsets[2])")
+expect(offsets[3] == 186, "涨跌幅列起点 = 135+41+10 = 186，实测 \(offsets[3])")
 
-// 末列间隔不计入总宽，否则右侧会多出一条无用空白
+// 关键：每两列之间的空隙必须严格等于 gap（不因内容长短而变）
+var gaps: [CGFloat] = []
+for index in 0..<3 {
+    let column = StockColumnLayout.Column.allCases[index]
+    let columnEnd = offsets[index] + (content[column] ?? 0)
+    gaps.append(offsets[index + 1] - columnEnd)
+}
+expect(gaps == [10, 10, 10], "三处列间空隙都等于 gap=10，实测 \(gaps)")
+
+// 列占位宽（含 gap）仍用于需要"占位"语义的场合
+let widths = layout.columnWidths(contentWidths: content)
+expect(widths[.name] == 62, "名称列占位宽 = 内容 52 + 间隔 10")
+expect(widths[.percent] == 57, "涨跌幅列占位宽 = 内容 47 + 间隔 10")
+
+// 行宽 = 列起点(末列) + 末列内容宽，不含末列之后的间隔
 let rowW = layout.rowWidth(widths: widths, lastColumnContent: 47)
-expect(rowW == 244, "行宽 = 前三列(62+73+62) + 末列内容 47 = 244，实测 \(rowW)")
-expect(rowW < 248, "行宽不含未用到的间隙（否则会多出空白）")
+expect(rowW == 233, "行宽 = 前三列占位(62+73+51) + 末列内容 47 = 233，实测 \(rowW)")
 
 // 空列不留间隔，避免尾部空出无意义宽度
-let emptyLast = layout.columnWidths(contentWidths: [.name: 52, .code: 63, .price: 52, .percent: 0])
+let emptyLast = layout.columnWidths(contentWidths: [.name: 52, .percent: 0])
 expect(emptyLast[.percent] == 0, "无涨跌幅时该列不占宽度")
 
 // 行内用 tab 分列，不用空格凑
@@ -460,21 +469,16 @@ expect(line == "贵州茅台\tsh600519\t1462.10\t-0.86%", "行文本用 tab 分�
 expect(!line.contains("  "), "不存在连续空格凑对齐")
 expect(layout.tabSeparated(fields: []) == "\t\t\t", "空字段保持四列结构")
 
-// gap 可调小：间隔直接影响菜单宽度（实测 gap 从 10 降到 6，菜单窄 4pt）
-let tight = StockColumnLayout(gap: 6)
-let tightWidths = tight.columnWidths(contentWidths: [.name: 52, .code: 63, .price: 52, .percent: 47])
-expect(tightWidths[.code] == 69, "gap=6 时代码列宽 = 69（间隔可缩小）")
-expect(tightWidths[.code]! < widths[.code]!, "更小的 gap 得到更窄的列")
-// 默认 gap 必须是收紧过的值：回归，避免又回到 10pt 把菜单撑宽
-expect(StockColumnLayout().gap == 6, "默认列间隔为 6pt")
-// 列宽必须严格大于内容宽：tab stop 落在光标之前会被系统推后，整行后续列右移
-let zeroGap = StockColumnLayout(gap: 0).columnWidths(contentWidths: [.name: 52])
-expect(zeroGap[.name]! > 52, "gap=0 时列宽仍须大于内容宽（否则 tab stop 被推后）")
-// 行尾（涨跌幅）之后不应再有 tab stop：多放一个会把 NSMenuItem 最小行宽推过去，
-// 实测菜单从 288pt 涨到 353pt。
-let rowOffsets = layout.columnOffsets(widths: widths)
-expect(rowOffsets.count == 4, "四列各有起点")
-expect(rowOffsets.dropFirst().dropLast().count == 2, "只需在名称后、代码后、价格后插 tab（行尾不插）")
+// gap 可调：只影响列间宽松程度
+let tight = StockColumnLayout(gap: 4)
+let tightOffsets = tight.columnOffsets(contentWidths: content)
+expect(tightOffsets[1] == 56, "gap=4 时代码列起点 = 56（间隔可缩小）")
+expect(tightOffsets[1] < offsets[1], "更小的 gap 得到更靠左的列起点")
+// 默认 gap 必须足够宽松：回归，避免又回到拥挤的 6pt
+expect(StockColumnLayout().gap == 14, "默认列间隔为 14pt（列间不拥挤）")
+// 列起点必须严格大于内容末端：tab stop 落在光标之前会被系统推后
+let zeroGap = StockColumnLayout(gap: 0).columnOffsets(contentWidths: [.name: 52])
+expect(zeroGap[1] > 52, "gap=0 时列起点仍须大于内容宽（否则 tab stop 被推后）")
 
 // 12h. 涨跌方向判定：平盘必须中性（回归：曾把 +0.00% 判成上涨而染红）
 expect(PriceMovement(changePercent: 2.45) == .up, "上涨 => up")

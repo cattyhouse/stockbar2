@@ -34,9 +34,12 @@ public struct StockColumnLayout: Sendable {
     /// 相邻列之间的间隔（点）。
     public let gap: CGFloat
 
-    /// - Parameter gap: 列间隔，默认 6pt。实测 6pt 足以区分中文与数字列；
-    ///   再大（曾用 10pt）会明显拉宽整条菜单，再小（4pt）相邻列会挤在一起。
-    public init(gap: CGFloat = 6) {
+    /// - Parameter gap: 列间隔，默认 14pt。
+    ///
+    /// 这个值只影响列之间的宽松程度，**不影响左右留白是否对称**：菜单总宽会随 gap 等比增大，
+    /// 而系统给菜单项的左右内边距是固定的（实测各约 17.4pt）。
+    /// 14pt 是实测下来中文名与数字列之间视觉上不拥挤、又不显得散开的取值。
+    public init(gap: CGFloat = 14) {
         self.gap = gap
     }
 
@@ -60,14 +63,18 @@ public struct StockColumnLayout: Sendable {
 
     /// 每列左端相对行首的偏移（点）。名称列固定从 0 开始。
     ///
-    /// - Parameter widths: `columnWidths(contentWidths:)` 的结果
-    /// - Returns: 四列的起点偏移，长度 4，最后一项是涨跌幅列的起点。
-    public func columnOffsets(widths: [Column: CGFloat]) -> [CGFloat] {
-        var offsets: [CGFloat] = [0]
+    /// 列起点 = 前一列起点 + 前一列「实际内容宽度」+ gap。
+    /// 注意不能直接用列占位宽累加：占位宽含 gap，而各列内容宽度不同，
+    /// 混用会让某一列多占空隙、另一列被挤压（实测出现 25.4 / 3.4 / 6.4 的不均匀间距）。
+    ///
+    /// - Parameter contentWidths: 每列的最大实测内容宽度
+    /// - Returns: 四列的起点偏移，长度 4。
+    public func columnOffsets(contentWidths: [Column: CGFloat]) -> [CGFloat] {
+        var offsets: [CGFloat] = []
         var cursor: CGFloat = 0
-        for column in Column.allCases.dropLast() {
-            cursor += widths[column] ?? 0
+        for column in Column.allCases {
             offsets.append(cursor)
+            cursor += (contentWidths[column] ?? 0) + max(gap, 1)
         }
         return offsets
     }

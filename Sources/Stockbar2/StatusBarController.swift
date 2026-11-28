@@ -46,7 +46,7 @@ final class StatusBarController: NSObject {
         // 列宽依赖全部行的内容，所以价格也要进 key：价格位数变化会改变列宽。
         let key = pairs.map { "\($0.0.normalizedCode)|\($0.0.name)|\($0.0.showInMenuBar)|\($0.1.price)|\($0.1.changePercent)" }
             .joined(separator: ",")
-            + "#\(model.source.rawValue)#\(model.refreshInterval)"
+
         if key != menuStructureKey {
             menuStructureKey = key
             rebuildMenu(pairs: pairs)
@@ -60,7 +60,7 @@ final class StatusBarController: NSObject {
     /// 只更新已建菜单行的标题（保持菜单对象不变，已展开的菜单会立即重绘）。
     /// 列宽按「本次全部行」统一计算，否则每行各自算会参差不齐。
     private func updateRowTitles(pairs: [(Watch, Quote)]) {
-        let widths = menuColumnWidths(pairs: pairs)
+        let widths = menuContentWidths(pairs: pairs)
         for (watch, quote) in pairs {
             guard let row = rowItems[watch.normalizedCode] else { continue }
             row.attributedTitle = menuRowTitle(watch: watch, quote: quote, widths: widths)
@@ -69,18 +69,21 @@ final class StatusBarController: NSObject {
 
     /// 按菜单字体实测每列内容宽度，再换算成列占位宽（内容宽 + 间隔）。
     /// 实测而不是估算：估算会把列推得太远，导致菜单过宽且右侧空白过多。
-    private func menuColumnWidths(pairs: [(Watch, Quote)]) -> [StockColumnLayout.Column: CGFloat] {
+    /// 返回每列的最大实测内容宽（已向上取整到 0.5pt）。
+    /// 列起点由 `columns.columnOffsets(contentWidths:)` 从内容宽直接推导，
+    /// 保证各列间距严格等于 gap、不会因各列内容长短不同而忽宽忽窄。
+    private func menuContentWidths(pairs: [(Watch, Quote)]) -> [StockColumnLayout.Column: CGFloat] {
         let rows = pairs.map { menuFields(watch: $0.0, quote: $0.1) }
         var content = StockRowMetrics.contentWidths(
             rows: rows,
             fonts: StockRowMetrics.uniformFonts(NSFont.menuFont(ofSize: 0))
         )
-        // 向上取整到 0.5pt：字体测量有小幅抖动，列宽若刚好等于内容宽，
+        // 向上取整到 0.5pt：字体测量有小幅抖动，列起点若刚好等于内容末端，
         // tab stop 会落到光标之前而被系统推后，导致列整体右移（实测错位 1.6pt）。
         for (key, value) in content {
             content[key] = (value * 2).rounded(.up) / 2
         }
-        return columns.columnWidths(contentWidths: content)
+        return content
     }
 
     /// 菜单行的四个字段：名称、代码、价格、涨跌幅。缺行情时价格与涨跌幅留空。
@@ -107,7 +110,7 @@ final class StatusBarController: NSObject {
         // tab stop 数量必须与文本里的 tab 数量一致：文本有 3 个 \t（四列），
         // 少给一个 stop 会让最后一列无处可停而折到第二行（实测）。
         // 用 3 个 stop，涨跌幅列紧跟价格列之后自然接排。
-        let offsets = columns.columnOffsets(widths: widths)
+        let offsets = columns.columnOffsets(contentWidths: widths)
         style.tabStops = [offsets[1], offsets[2], offsets[3]].map {
             NSTextTab(textAlignment: .left, location: $0, options: [:])
         }
@@ -165,7 +168,7 @@ final class StatusBarController: NSObject {
             empty.target = self
             menu.addItem(empty)
         } else {
-            let widths = menuColumnWidths(pairs: pairs)
+            let widths = menuContentWidths(pairs: pairs)
             for (watch, quote) in pairs {
                 let row = NSMenuItem(title: "", action: nil, keyEquivalent: "")
                 row.attributedTitle = menuRowTitle(watch: watch, quote: quote, widths: widths)
@@ -176,46 +179,24 @@ final class StatusBarController: NSObject {
                 menu.addItem(row)
             }
             menu.addItem(NSMenuItem.separator())
-            let refresh = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "r")
+            let refresh = NSMenuItem(title: "立即刷新", action: #selector(refreshNow), keyEquivalent: "")
             refresh.target = self
             menu.addItem(refresh)
         }
-        let settings = NSMenuItem(title: "股票设置…", action: #selector(openSettings), keyEquivalent: "a")
+        // 行情接口与自动刷新的选择移到了「股票设置」面板。
+        // 菜单里不再有子菜单项和键盘快捷键：系统会为这两类内容预留固定宽度
+        // （实测子菜单箭头 31pt、快捷键列 45pt），导致股票行右侧永远多出一块空白，
+        // 左右留白无法对称。
+        let settings = NSMenuItem(title: "股票设置…", action: #selector(openSettings), keyEquivalent: "")
         settings.target = self
         menu.addItem(settings)
-
-        // 数据源子菜单：手动选择，不做自动切换
-        let sourceMenu = NSMenu()
-        for source in QuoteSource.allCases {
-            let item = NSMenuItem(title: source.displayName, action: #selector(selectSource(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = source.rawValue
-            item.state = (source == model.source) ? .on : .off
-            sourceMenu.addItem(item)
-        }
-        let sourceItem = NSMenuItem(title: "行情接口: \(model.source.displayName)", action: nil, keyEquivalent: "")
-        sourceItem.submenu = sourceMenu
-        menu.addItem(sourceItem)
-
-        // 自动刷新间隔子菜单：3s（数据最小更新周期）/ 5s / 10s（默认）/ 30s / 60s
-        let intervalMenu = NSMenu()
-        for seconds in SettingsStore.allowedIntervals {
-            let item = NSMenuItem(title: "\(seconds) 秒", action: #selector(selectInterval(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = seconds
-            item.state = (seconds == model.refreshInterval) ? .on : .off
-            intervalMenu.addItem(item)
-        }
-        let intervalItem = NSMenuItem(title: "自动刷新: \(model.refreshInterval)s", action: nil, keyEquivalent: "")
-        intervalItem.submenu = intervalMenu
-        menu.addItem(intervalItem)
 
         let updateCal = NSMenuItem(title: "更新交易日历…", action: #selector(updateCalendar), keyEquivalent: "")
         updateCal.target = self
         menu.addItem(updateCal)
 
         menu.addItem(NSMenuItem.separator())
-        let quit = NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "退出", action: #selector(quit), keyEquivalent: "")
         quit.target = self
         menu.addItem(quit)
 
@@ -252,19 +233,6 @@ final class StatusBarController: NSObject {
                 alert.runModal()
             }
         }
-    }
-
-    @objc private func selectInterval(_ sender: NSMenuItem) {
-        guard let seconds = sender.representedObject as? Int else { return }
-        model.setRefreshInterval(seconds)
-        render()
-    }
-
-    @objc private func selectSource(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let source = QuoteSource(rawValue: raw) else { return }
-        model.setSource(source)
-        render()
     }
 
     @objc private func quit() {
