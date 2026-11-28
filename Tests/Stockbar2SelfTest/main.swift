@@ -133,7 +133,13 @@ final class CountingProtocol: URLProtocol {
     }
     override func stopLoading() {
         CountingProtocol.cancelled += 1
-        client?.urlProtocolDidFinishLoading(self)
+        if CountingProtocol.hang {
+            // 挂起的请求被取消时，要让 URLSession 真正结束这个 task，
+            // 否则它会一直挂到 timeout（真实实现里由 task.cancel() 触发 stopLoading）。
+            client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+        } else {
+            client?.urlProtocolDidFinishLoading(self)
+        }
     }
 }
 let config = URLSessionConfiguration.ephemeral
@@ -161,13 +167,46 @@ await m.refresh(force: true)
 expect(CountingProtocol.count == 1, "手动刷新发请求")
 expect(m.quotes["sh600519"]?.price == 100.0, "手动刷新更新行情")
 
+// 取消回归：用独立的 model + session，避免与上面的成功刷新相互干扰。
+// 关键断言：取消后 refresh 必须立刻返回（旧实现要等满 URLSession 的 requestTimeout，
+// 实测 10s）；且取消要真的传到 URLSessionTask（stopLoading 被调用）。
+let cancelCfg = URLSessionConfiguration.ephemeral
+cancelCfg.protocolClasses = [CountingProtocol.self]
+cancelCfg.timeoutIntervalForRequest = 2
+let cancelSession = URLSession(configuration: cancelCfg)
+let cancelDir = tmpDir("cancel")
+let cancelWS = try! WatchStore(fileURL: cancelDir.appendingPathComponent("stocks.json"))
+try! cancelWS.save([Watch(code: "sh600519", name: "测试")])
+let cancelModel = AppModel(
+    watchStore: cancelWS,
+    quoteStore: try! QuoteStore(fileURL: cancelDir.appendingPathComponent("quotes.json")),
+    settingsStore: try! SettingsStore(fileURL: cancelDir.appendingPathComponent("settings.json")),
+    calendarStore: try! CalendarStore(fileURL: cancelDir.appendingPathComponent("calendar.json")),
+    session: cancelSession,
+    now: { closed }
+)
+// 必须先 start()：否则 watches 为空，fetch 会因空列表直接返回，请求根本发不出去。
+// isTrading 用恒 false 的 closed 时间即可，下面都用 force: true 强制刷新。
+cancelModel.start(onQuotesChanged: {}, onSettingsChanged: {})
+expect(cancelModel.watches.count == 1, "取消测试：model 已加载自选")
+
 CountingProtocol.hang = true
-CountingProtocol.count = 0; CountingProtocol.cancelled = 0
-let t = Task { await m.refresh(force: true) }
-waitUntil(0.2) { CountingProtocol.count > 0 }
-t.cancel()
-await t.value
-waitUntil(0.2) { CountingProtocol.cancelled >= 1 }
+CountingProtocol.count = 0
+CountingProtocol.cancelled = 0
+let cancelTask = Task { await cancelModel.refresh(force: true) }
+// URLSession 的 URLProtocol 回调是异步投递的，用 Task.sleep 让出即可命中（实测约 20ms）。
+for _ in 0..<50 where CountingProtocol.count == 0 {
+    try? await Task.sleep(nanoseconds: 20_000_000)
+}
+expect(CountingProtocol.count == 1, "取消测试：请求已发出")
+let cancelStart = Date()
+cancelTask.cancel()
+await cancelTask.value
+let cancelElapsed = Date().timeIntervalSince(cancelStart)
+expect(cancelElapsed < 1.0, "取消后立刻返回（实测 \(String(format: "%.2f", cancelElapsed))s，不应接近 timeout）")
+for _ in 0..<50 where CountingProtocol.cancelled == 0 {
+    try? await Task.sleep(nanoseconds: 20_000_000)
+}
 expect(CountingProtocol.cancelled >= 1, "取消传播到 URLSessionTask")
 CountingProtocol.hang = false
 

@@ -163,29 +163,51 @@ public final class AppModel {
     }
 
     /// force=false：交易时段内自动轮询；force=true：用户主动操作，不受时段限制。
+    ///
+    /// 取消语义：调用方（或 refreshTask?.cancel()）一旦取消，本方法必须**立刻**返回。
+    /// URLSession 在 task.cancel() 之后并不会马上回调 completion，而是拖到 requestTimeout
+    /// 才报错（实测 cancel 后仍等满 10s），所以这里用 CancelSignal 与取数任务竞争，
+    /// 取消时直接返回，不等网络层。
     public func refresh(force: Bool = false) async {
         guard force || isTrading() else { notifyQuotes(); return }
         refreshTask?.cancel()
+        let cancelSignal = CancelSignal()
+
         let task = Task {
-            do {
-                let fetched = try await QuoteService.fetch(codes: watches.map(\.code), source: source, session: session)
-                guard !Task.isCancelled else { return }
-                quotes = fetched
-                stale = false
-                lastError = nil
-                do { try quoteStore.save(fetched) } catch { lastError = error.localizedDescription }
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled else { return }
-                if let qe = error as? QuoteError, case .cancelled = qe { return }
-                stale = !quotes.isEmpty
-                lastError = error.localizedDescription
+            await withTaskCancellationHandler {
+                do {
+                    let fetched = try await QuoteService.fetch(codes: watches.map(\.code), source: source, session: session)
+                    guard !Task.isCancelled, !cancelSignal.isCancelled else { return }
+                    quotes = fetched
+                    stale = false
+                    lastError = nil
+                    do { try quoteStore.save(fetched) } catch { lastError = error.localizedDescription }
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled, !cancelSignal.isCancelled else { return }
+                    if let qe = error as? QuoteError, case .cancelled = qe { return }
+                    stale = !quotes.isEmpty
+                    lastError = error.localizedDescription
+                }
+                notifyQuotes()
+            } onCancel: {
+                cancelSignal.cancel()
             }
-            notifyQuotes()
+            cancelSignal.finish()   // 正常结束也唤醒等待者
         }
         refreshTask = task
-        await task.value
+
+        let wasCancelled = await withTaskCancellationHandler {
+            await cancelSignal.wait()
+        } onCancel: {
+            cancelSignal.cancel()   // 调用方取消 => 立刻唤醒下面的 wait
+        }
+        if wasCancelled || cancelSignal.isCancelled {
+            // 必须显式取消取数任务，否则它内部的 URLSessionTask 不会被 cancel，
+            // 底层请求会挂到 requestTimeout 才结束（排查实测：不 cancel 就收不到 stopLoading）。
+            task.cancel()
+        }
     }
 
     public func menuQuotes() -> [(Watch, Quote)] {
@@ -218,4 +240,53 @@ public final class AppModel {
     }
 
     private func notifyQuotes() { onQuotesChanged?() }
+}
+
+/// 取数结束信号：区分「完成」与「被取消」，并让等待者立刻醒来。
+final class CancelSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var finished = false
+    private var waiters: [CheckedContinuation<Bool, Never>] = []
+
+    var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled
+    }
+
+    private func wake() {
+        lock.lock()
+        let pending = waiters
+        waiters.removeAll()
+        let wasCancelled = cancelled
+        lock.unlock()
+        for c in pending { c.resume(returning: wasCancelled) }
+    }
+
+    func cancel() {
+        lock.lock()
+        guard !cancelled else { lock.unlock(); return }
+        cancelled = true
+        lock.unlock()
+        wake()
+    }
+
+    func finish() {
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
+        finished = true
+        lock.unlock()
+        wake()
+    }
+
+    /// 返回 true 表示被取消，false 表示取数任务正常结束。
+    func wait() async -> Bool {
+        await withCheckedContinuation { c in
+            lock.lock()
+            let done = cancelled || finished
+            if done { lock.unlock(); c.resume(returning: cancelled); return }
+            waiters.append(c)
+            lock.unlock()
+        }
+    }
 }
