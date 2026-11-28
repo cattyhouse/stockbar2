@@ -534,6 +534,10 @@ final class StockRowView: NSTableCellView {
 
     static let columnGap: CGFloat = StockColumnLayout().gap
 
+    /// 每列宽度在实测内容宽之外额外留的余量（点）。
+    /// 不留余量会让「约束宽 == 测量宽」的紧邻情形被判为放不下而截断成省略号。
+    static let widthSlack: CGFloat = 4
+
     func configure(fields: [String], widths: [StockColumnLayout.Column: CGFloat],
                    movement: PriceMovement,
                    visible: Bool, row: Int,
@@ -550,11 +554,15 @@ final class StockRowView: NSTableCellView {
         priceLabel.textColor = valueColor
         percentLabel.textColor = valueColor
 
-        // 列宽 = 该列内容宽；列之间的间距由约束里的 columnGap 单独给出，
+        // 列宽 = 该列内容宽 + 少量余量；列之间的间距由约束里的 columnGap 单独给出，
         // 这样每一列的间隙都严格相同，不会因各行内容长短不同而忽宽忽窄。
-        nameWidth.constant = max(0, widths[.name] ?? 0)
-        codeWidth.constant = max(0, widths[.code] ?? 0)
-        priceWidth.constant = max(0, widths[.price] ?? 0)
+        //
+        // 必须留余量：NSTextField 自己还有内部边距/舍入，约束宽度刚好等于测量宽度时
+        // 会判定放不下而显示省略号（实测「药明康德」→「药明康…」）。
+        let slack = StockRowView.widthSlack
+        nameWidth.constant = max(0, (widths[.name] ?? 0) + slack)
+        codeWidth.constant = max(0, (widths[.code] ?? 0) + slack)
+        priceWidth.constant = max(0, (widths[.price] ?? 0) + slack)
 
         toggleButton.target = target
         toggleButton.action = toggleAction

@@ -476,6 +476,9 @@ expect(tightOffsets[1] == 56, "gap=4 时代码列起点 = 56（间隔可缩小�
 expect(tightOffsets[1] < offsets[1], "更小的 gap 得到更靠左的列起点")
 // 默认 gap 必须足够宽松：回归，避免又回到拥挤的 6pt
 expect(StockColumnLayout().gap == 14, "默认列间隔为 14pt（列间不拥挤）")
+// 列起点必须比前一列内容末端至少多出 gap（回归：紧贴内容会被 NSTextField 判为放不下而省略）
+let span = StockColumnLayout(gap: 14).columnOffsets(contentWidths: [.name: 51.6, .code: 63, .price: 55, .percent: 55])
+expect(abs((span[1] - 51.6) - 14) < 0.001, "第二列起点距名称内容末端正好是 gap，不会紧贴")
 // 列起点必须严格大于内容末端：tab stop 落在光标之前会被系统推后
 let zeroGap = StockColumnLayout(gap: 0).columnOffsets(contentWidths: [.name: 52])
 expect(zeroGap[1] > 52, "gap=0 时列起点仍须大于内容宽（否则 tab stop 被推后）")
