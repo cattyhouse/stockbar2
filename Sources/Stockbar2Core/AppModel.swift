@@ -206,5 +206,16 @@ public final class AppModel {
         notifyQuotes()
     }
 
+    /// 拖动调整自选顺序：把 from 位置的股票移动到 to 位置（其余元素顺延）。
+    /// 顺序的唯一真相是 watches/stocks.json，菜单列表与菜单栏文字都按此顺序输出。
+    /// 越界或原地移动直接忽略，避免无意义的写盘与重绘。
+    public func move(from: Int, to: Int) {
+        guard watches.indices.contains(from), watches.indices.contains(to), from != to else { return }
+        let watch = watches.remove(at: from)
+        watches.insert(watch, at: to)
+        do { try watchStore.save(watches) } catch { lastError = error.localizedDescription }
+        notifyQuotes()
+    }
+
     private func notifyQuotes() { onQuotesChanged?() }
 }

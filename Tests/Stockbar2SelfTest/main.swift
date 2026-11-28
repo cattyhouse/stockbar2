@@ -300,6 +300,90 @@ expect(visModel.statusBarQuotes().count == 2, "切换显示后状态栏包含全
 visModel.setShowInMenuBar(code: "sh600519", show: false)
 expect(visModel.statusBarQuotes().first?.0.normalizedCode == "sz000001", "单独隐藏生效")
 
+// 12e. 拖动调整顺序：move 语义 + 持久化 + 菜单/状态栏顺序联动
+let orderDir = tmpDir("order")
+let orderWS = try! WatchStore(fileURL: orderDir.appendingPathComponent("stocks.json"))
+let orderQS = try! QuoteStore(fileURL: orderDir.appendingPathComponent("q.json"))
+let orderSS = try! SettingsStore(fileURL: orderDir.appendingPathComponent("set.json"))
+try! orderWS.save([
+    Watch(code: "sh600519", name: "茅台"),
+    Watch(code: "sz000001", name: "平安"),
+    Watch(code: "sz000002", name: "万科"),
+])
+var orderRenders = 0
+let orderModel = AppModel(watchStore: orderWS, quoteStore: orderQS, settingsStore: orderSS,
+                          calendarStore: calStore, session: mockSession, now: { closed })
+orderModel.start(onQuotesChanged: { orderRenders += 1 }, onSettingsChanged: {})
+@MainActor func orderCodes() -> [String] { orderModel.watches.map(\.normalizedCode) }
+expect(orderCodes() == ["sh600519", "sz000001", "sz000002"], "启动按 stocks.json 顺序")
+
+// 下移：第 0 行放到第 1 行之后
+let beforeMove = orderRenders
+orderModel.move(from: 0, to: 1)
+expect(orderCodes() == ["sz000001", "sh600519", "sz000002"], "move(0→1) 下移一位")
+expect(orderRenders > beforeMove, "移动后触发 UI 重绘")
+expect(orderModel.menuQuotes().map { $0.0.normalizedCode } == orderCodes(), "菜单顺序跟随 watches")
+expect(orderModel.statusBarQuotes().map { $0.0.normalizedCode } == orderCodes(), "状态栏顺序跟随 watches")
+expect(try! orderWS.load().map(\.normalizedCode) == orderCodes(), "移动后立即持久化")
+
+// 上移：第 2 行放到第 0 行（原第 2 位）
+orderModel.move(from: 2, to: 0)
+expect(orderCodes() == ["sz000002", "sz000001", "sh600519"], "move(2→0) 拖到首位")
+
+// 首尾互换
+orderModel.move(from: 0, to: 2)
+expect(orderCodes() == ["sz000001", "sh600519", "sz000002"], "move(0→2) 拖到末位")
+
+// 非法入参不改顺序、不重绘、不写盘
+let guardRenders = orderRenders
+orderModel.move(from: 1, to: 1)
+expect(orderCodes() == ["sz000001", "sh600519", "sz000002"], "move 同行无副作用")
+orderModel.move(from: -1, to: 0)
+orderModel.move(from: 0, to: 3)
+orderModel.move(from: 3, to: 0)
+expect(orderCodes() == ["sz000001", "sh600519", "sz000002"], "move 越界被忽略")
+expect(orderRenders == guardRenders, "无变化的 move 不触发重绘")
+
+// 隐藏的股票不参与？参与：顺序与 showInMenuBar 正交
+orderModel.setShowInMenuBar(code: "sh600519", show: false)
+orderModel.move(from: 2, to: 0)
+expect(orderCodes() == ["sz000002", "sz000001", "sh600519"], "隐藏股票同样可移动")
+expect(orderModel.statusBarQuotes().map { $0.0.normalizedCode } == ["sz000002", "sz000001"], "状态栏顺序仍跟随（过滤隐藏）")
+expect(try! orderWS.load()[2].showInMenuBar == false, "移动不影响显示开关")
+
+// 只有一只股票时 move 安全
+let singleDir = tmpDir("single")
+let singleWS = try! WatchStore(fileURL: singleDir.appendingPathComponent("stocks.json"))
+try! singleWS.save([Watch(code: "sh600519", name: "茅台")])
+let singleModel = AppModel(watchStore: singleWS, quoteStore: orderQS, settingsStore: orderSS,
+                           calendarStore: calStore, session: mockSession, now: { closed })
+singleModel.start(onQuotesChanged: {}, onSettingsChanged: {})
+singleModel.move(from: 0, to: 0)
+expect(singleModel.watches.count == 1, "单只股票 move 不崩溃")
+
+
+// 12f. 拖动落点换算：DropOn 改写、插入位 → 目标下标
+let gapCalc = ReorderDropCalculator()
+// 把第 0 行往下拖到第 2 行上半区：row=2 => 目标下标 1
+expect(gapCalc.targetIndex(from: 0, dropRow: 2, rowCount: 3) == 1, "拖到 row=2 上方 => 下标 1")
+// 把第 2 行往上拖到第 0 行上方
+expect(gapCalc.targetIndex(from: 2, dropRow: 0, rowCount: 3) == 0, "拖到 row=0 上方 => 下标 0")
+// 落在原位置或其后一位：等价于不动
+expect(gapCalc.targetIndex(from: 1, dropRow: 1, rowCount: 3) == nil, "落在自己上方 => 不动")
+expect(gapCalc.targetIndex(from: 1, dropRow: 2, rowCount: 3) == nil, "落在自己下方 => 不动")
+// DropOn 改写：拖到下方行中间 => 该行之后
+expect(gapCalc.aboveIndex(from: 0, proposedRow: 1, dropOperation: .on) == 2, "DropOn 向下改写为 row+1")
+expect(gapCalc.aboveIndex(from: 2, proposedRow: 1, dropOperation: .on) == 1, "DropOn 向上改写为 row")
+expect(gapCalc.aboveIndex(from: 0, proposedRow: 2, dropOperation: .above) == 2, "DropAbove 不改写")
+// 越界与非法来源
+expect(gapCalc.targetIndex(from: -1, dropRow: 0, rowCount: 3) == nil, "非法来源忽略")
+expect(gapCalc.targetIndex(from: 5, dropRow: 0, rowCount: 3) == nil, "来源越界忽略")
+expect(gapCalc.targetIndex(from: 0, dropRow: 9, rowCount: 3) == nil, "落点越界忽略")
+// 空表与首尾完整拖动
+expect(gapCalc.targetIndex(from: 0, dropRow: 0, rowCount: 0) == nil, "空表忽略拖动")
+expect(gapCalc.targetIndex(from: 0, dropRow: 3, rowCount: 3) == 2, "拖到最末尾 => 下标 2")
+expect(gapCalc.targetIndex(from: 2, dropRow: 0, rowCount: 3) == 0, "拖到最前 => 下标 0")
+
 // 13. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")
 expect(QuoteLimits.requestTimeout == 10, "请求超时 10s")
