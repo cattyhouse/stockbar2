@@ -27,6 +27,26 @@ expect(up.compactText() == "144.00 +2.10%", "上涨状态栏格式")
 let down = Quote(code: "sz000001", name: "平安银行", price: 65, changePercent: -3.2, decimals: 2)
 expect(down.compactText() == "65.00 -3.20%", "下跌状态栏格式")
 
+// 1b. 菜单栏首字：取名称第一个字素簇，空名称不退回代码
+let maotai = Watch(code: "sh600519", name: "贵州茅台")
+expect(maotai.menuBarBadge == "贵", "中文名称首字")
+expect(Watch(code: "sh600519", name: " 平安银行 ").menuBarBadge == "平", "首字去掉前后空白")
+expect(Watch(code: "sh600519", name: "Apple").menuBarBadge == "A", "英文名称首字")
+expect(Watch(code: "sh600519", name: "").menuBarBadge == "", "空名称不显示首字（不退回代码首字母）")
+expect(Watch(code: "sh600519", name: "   ").menuBarBadge == "", "全空白名称不显示首字")
+expect(Watch(code: "sh600519", name: "🇨🇳银行").menuBarBadge == "🇨🇳", "首字按字素簇取（国旗不被拆开）")
+expect(Watch(code: "sh600519", name: "e\u{301}clair").menuBarBadge == "e\u{301}", "首字按字素簇取（组合音标不被拆开）")
+// 与价格拼接：首字直接相邻，不加空格
+expect(StatusBarText.segment(watch: maotai, quote: up) == "贵144.00 +2.10%", "有行情：首字紧贴价格")
+expect(StatusBarText.segment(watch: maotai, quote: up).hasPrefix("贵144.00"), "首字在价格左侧")
+// 缺行情：仍显示代码 + --，首字照旧在前
+expect(StatusBarText.segment(watch: maotai, quote: Quote(code: "sh600519", name: "", price: 0, changePercent: 0, decimals: 2)) == "贵sh600519 --", "缺行情：首字 + 代码 + --")
+// 名称为空时整段不得有多余空白
+expect(StatusBarText.segment(watch: Watch(code: "sh600519"), quote: up) == "144.00 +2.10%", "无名称时状态栏与旧行为一致")
+// ETF 三位小数保持
+expect(StatusBarText.segment(watch: maotai, quote: Quote(code: "sh600519", name: "", price: 3.456, changePercent: 0, decimals: 3)) == "贵3.456 +0.00%", "价格精度不受首字影响")
+
+
 // 2. 代码规范化（含 BJ）
 expect(Watch(code: "600519").normalizedCode == "sh600519", "沪市裸代码")
 expect(Watch(code: "000001").normalizedCode == "sz000001", "深市裸代码")

@@ -113,6 +113,20 @@ public struct Watch: Codable, Equatable {
     public var searchQuery: String { normalizedCode }
     public var displayName: String { name.isEmpty ? code : name }
 
+    /// 菜单栏里用来区分股票的名称首字（无则为空串）。
+    ///
+    /// 取名称的**第一个字素簇**而不是第一个 `unicodeScalar`：
+    /// 「🇨🇳银行」「é」这类组合字符若按标量切会得到半个字符，菜单栏显示乱码。
+    ///
+    /// 名称为空（或全空白）时返回空串，**不**退回代码首字母：
+    /// `sh600519` 会得到 `s`，与价格连在一起变成 `s144.00`，反而更难辨认。
+    /// 去掉首尾空白是必要的：手工编辑 `stocks.json` 时很容易带入前后空格。
+    public var menuBarBadge: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return "" }
+        return String(first)
+    }
+
     public var isValidAStock: Bool {
         let c = normalizedCode
         guard c.count == 8, ["sh", "sz", "bj"].contains(String(c.prefix(2))) else { return false }
