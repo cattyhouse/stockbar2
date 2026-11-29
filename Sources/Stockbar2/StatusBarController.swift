@@ -136,10 +136,12 @@ final class StatusBarController: NSObject {
 
 
     /// 状态栏文字：多只用 "|" 分隔，颜色与背景相反。
+    /// 每段形如 `茅144.00 +2.10%`：名称首字紧贴在价格左侧（拼接规则见 `StatusBarText.segment`）。
+    /// 首字与价格同色：一行里出现两种颜色反而更难读。
     func statusTitle(pairs: [(Watch, Quote)], badge: StatusBadge) -> NSAttributedString {
         let parts = pairs.map { watch, quote -> NSAttributedString in
-            let text = quote.price > 0 ? quote.compactText() : "\(watch.code) --"
-            let color: NSColor = quote.changePercent > 0 ? .systemRed : quote.changePercent < 0 ? .systemGreen : .labelColor
+            let text = StatusBarText.segment(watch: watch, quote: quote)
+            let color: NSColor = quote.price > 0 ? PriceMovement(changePercent: quote.changePercent).textColor : .labelColor
             return NSAttributedString(string: text, attributes: [.foregroundColor: color])
         }
         let result = NSMutableAttributedString()
