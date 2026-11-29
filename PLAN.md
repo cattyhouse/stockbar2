@@ -6,7 +6,7 @@
 ## 需求映射
 | 需求 | 实现 |
 |---|---|
-| 状态栏显示 `价格+涨跌幅` | `NSStatusItem.button.attributedTitle`，涨红跌绿，与背景反色 |
+| 状态栏显示 `名称首字+价格+涨跌幅` | `NSStatusItem.button.attributedTitle`，首字紧贴价格、同色，涨红跌绿，与背景反色 |
 | 显示全部自选 | 点击菜单栏弹 `NSMenu`，每行显示名称/现价/涨跌幅 |
 | 不装 Xcode 可编译 | 直接调用 `swiftc`（Makefile 两阶段：Core 出 `core.o`+`.swiftmodule`，再静态链接），只用 Foundation/AppKit |
 | 纯 Swift 原生 | 无 SwiftUI、无第三方依赖、无内嵌脚本 |
@@ -24,7 +24,8 @@
 ```
 Sources/
   Stockbar2Core/           # 纯逻辑，可自检
-    Model.swift            # Quote / Watch / QuoteSource / 代码规范化
+    Model.swift            # Quote / Watch / QuoteSource / 代码规范化 / 菜单栏首字
+    StatusBarText.swift    # 菜单栏单段文字拼接（首字 + 价格或 代码 --），纯逻辑可自检
     TradingTime.swift      # 交易时段闸门（唯一判定）
     QuoteService.swift     # 两数据源拉取+解析（腾讯/新浪）+ GBK 解码 + 完整性校验
     SearchService.swift    # 腾讯 smartbox 搜索 + 解析
@@ -69,6 +70,27 @@ Core 是独立模块（App 与自检都 `import Stockbar2Core`），必须两阶
 
 ## 顺序语义
 自选顺序的唯一真相是 `stocks.json` 的数组顺序。`AppModel.move(from:to:)` 只移动数组元素并立即持久化，`menuQuotes()`/`statusBarQuotes()` 都按该顺序输出，所以菜单列表与菜单栏文字天然一致。
+
+## 菜单栏股票名称首字（v0.12.0）
+
+需求：菜单栏里每只股票的**价格左侧**显示该股名称的首个字，用于在多只股票时快速分辨。
+
+### 规则
+| 项 | 决定 |
+|---|---|
+| 取字来源 | `Watch.name`（即 `stocks.json` 里的名称）的第一个**字素簇** |
+| 名称为空 / 全空白 | **不加首字**，不退回代码首字母（否则会出现 `s144.00`） |
+| 拼接方式 | 首字与价格**直接相连**，不加空格：`茅144.00 +2.10%`（最省菜单栏宽度） |
+| 着色 | 首字与价格同色（涨红跌绿，平盘中性），一行不出现两种颜色 |
+| 缺行情时 | 沿用现有 `代码 --`，前缀首字：`茅sh600519 --`，用中性色 |
+| 影响范围 | **仅菜单栏文字**；下拉菜单四列、设置面板、`stocks.json` 格式均不变 |
+
+### 实现位置
+- `Watch.menuBarBadge`（Core，纯逻辑、可自检）：名称去首尾空白后取第一个 `Character`；空则返回 `""`
+- `StatusBarText.segment(watch:quote:)`（Core）：把「首字 + 正文」拼成一段纯文本，正文为 `compactText()` 或 `代码 --`
+- `StatusBarController.statusTitle`（AppKit）：只负责按段着色与插入 ` | ` 分隔符
+
+这样「取哪个字」「怎么拼」都在 Core 里，可由 `make test` 覆盖；AppKit 层仅剩颜色映射。
 
 ## 验证清单
 - [x] `make build`（swiftc）成功，产物无自定义 dylib 依赖
