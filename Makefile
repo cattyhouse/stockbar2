@@ -7,7 +7,7 @@
 # 代价：SwiftPM 的文件级增量编译没有了，改任何源文件都要整模块重编（实测约 1.8s）。
 APP_NAME      := Stockbar2
 BUNDLE_ID     := local.stockbar2
-VERSION       := 0.12.0
+VERSION       := 0.12.1
 
 SWIFTC        := $(shell xcrun --find swiftc)
 SDK           := $(shell xcrun --sdk macosx --show-sdk-path)

@@ -512,7 +512,30 @@ expect(PriceMovement(changePercent: -0.0) == .flat, "-0.00% 也是平盘")
 expect(PriceMovement(changePercent: 0.004) == .up, "极小正值仍是上涨")
 expect(PriceMovement(changePercent: -0.004) == .down, "极小负值仍是下跌")
 
-// 13. 错误分类 + 常量
+// 13. 下拉菜单结构 key：行情变化不得触发 NSMenu 重建（v0.12.1 回归）
+// 背景：AppKit 对已展开的 NSMenu 不会显示替换后的新对象；旧实现把价格/涨跌幅
+// 放进 key，导致每轮行情刷新都 rebuildMenu()，菜单展开时价格看上去永远不变。
+let keyWatches = [Watch(code: "sh600519", name: "贵州茅台"), Watch(code: "sz000001", name: "平安银行")]
+let keyBase = MenuStructureKey.make(watches: keyWatches, source: .tencent, interval: 3)
+let keySameQuotes = MenuStructureKey.make(watches: keyWatches, source: .tencent, interval: 3)
+expect(keyBase == keySameQuotes, "结构 key 对同一结构稳定")
+expect(!keyBase.contains("144") && !keyBase.contains("2.1"), "结构 key 不含价格/涨跌幅数值")
+
+// 顺序变化必须触发重建
+let keyReordered = MenuStructureKey.make(watches: keyWatches.reversed(), source: .tencent, interval: 3)
+expect(keyReordered != keyBase, "自选顺序变化触发菜单重建")
+
+// 显示开关变化必须触发重建（菜单行数会变）
+var hiddenWatches = keyWatches
+hiddenWatches[0].showInMenuBar = false
+let keyHidden = MenuStructureKey.make(watches: hiddenWatches, source: .tencent, interval: 3)
+expect(keyHidden != keyBase, "显示开关变化触发菜单重建")
+
+// 数据源/间隔变化必须触发重建（设置项仍是菜单的一部分）
+expect(MenuStructureKey.make(watches: keyWatches, source: .sina, interval: 3) != keyBase, "数据源变化触发菜单重建")
+expect(MenuStructureKey.make(watches: keyWatches, source: .tencent, interval: 5) != keyBase, "刷新间隔变化触发菜单重建")
+
+// 14. 错误分类 + 常量
 expect(QuoteError.httpStatus(500).localizedDescription.contains("500"), "HTTP 错误分类")
 expect(QuoteLimits.requestTimeout == 10, "请求超时 10s")
 

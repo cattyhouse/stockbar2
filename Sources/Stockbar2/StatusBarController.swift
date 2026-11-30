@@ -43,9 +43,10 @@ final class StatusBarController: NSObject {
     func render() {
         item.button?.attributedTitle = statusTitle(pairs: model.statusBarQuotes(), badge: model.badge)
         let pairs = model.menuQuotes()
-        // 列宽依赖全部行的内容，所以价格也要进 key：价格位数变化会改变列宽。
-        let key = pairs.map { "\($0.0.normalizedCode)|\($0.0.name)|\($0.0.showInMenuBar)|\($0.1.price)|\($0.1.changePercent)" }
-            .joined(separator: ",")
+        // 只有菜单项集合/顺序变化才重建 NSMenu。价格/涨跌幅不进 key：
+        // AppKit 对已展开的菜单不会显示新菜单对象，放进 key 会让行情每跳动一次就重建一次，
+        // 结果是菜单展开期间价格永远不变（v0.12.1 回归）。列宽变化由 updateRowTitles 重算。
+        let key = MenuStructureKey.make(watches: model.watches, source: model.source, interval: model.refreshInterval)
 
         if key != menuStructureKey {
             menuStructureKey = key
